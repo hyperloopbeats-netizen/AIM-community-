@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 import express from 'express';
+import crypto from 'crypto';
 import http from 'http';
 import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -80,6 +81,8 @@ interface RoomState {
   realms: Map<string, PlayerRealm>;
   realmBusy: Set<string>;
   continent: ContinentalState;
+  /** playerId -> secret token. Saved with the room, never sent to anyone but its owner. */
+  tokens: Map<string, string>;
 }
 
 const rooms = new Map<string, RoomState>();
@@ -106,6 +109,7 @@ function toStoredRoom(room: RoomState): StoredRoom {
     realms: Array.from(room.realms.values()),
     continent: room.continent,
     savedAt: Date.now(),
+    tokens: Object.fromEntries(room.tokens),
   };
 }
 
@@ -136,6 +140,7 @@ async function loadRoom(roomId: string): Promise<RoomState> {
     realms: new Map(),
     realmBusy: new Set(),
     continent: createInitialContinent(),
+    tokens: new Map(),
   };
   let saved: StoredRoom | null = null;
   try {
@@ -146,6 +151,9 @@ async function loadRoom(roomId: string): Promise<RoomState> {
   if (saved && Array.isArray(saved.realms) && saved.realms.length > 0) {
     for (const realm of saved.realms) room.realms.set(realm.ownerId, realm);
     if (saved.continent) room.continent = saved.continent;
+    for (const [pid, token] of Object.entries(saved.tokens ?? {})) {
+      if (typeof token === 'string') room.tokens.set(pid, token);
+    }
   } else {
     // Populate 3 autonomous AI communities so every new room begins with a living trading continent
     for (const aiRealm of createAiCommunityRealms(roomId)) {
@@ -168,6 +176,22 @@ async function getOrCreateRoom(roomIdRaw: string): Promise<RoomState> {
     loadingRooms.set(roomId, pending);
   }
   return pending;
+}
+
+const PLAYER_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+function createPlayerToken(): string {
+  return crypto.randomBytes(32).toString('hex');
+}
+
+/** Constant-time comparison of a stored token with the one a client sent. */
+function tokensMatch(expected: string, given: unknown): boolean {
+  if (typeof given !== 'string') return false;
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(given, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 function sendJson(ws: WebSocket, msg: ServerToClientMessage): void {
@@ -977,14 +1001,32 @@ async function startServer(): Promise<void> {
         const roomId = String(msg.payload?.roomId || 'studio-1');
         const room = await getOrCreateRoom(roomId);
         if (ws.readyState !== WebSocket.OPEN) return;
-        const playerId = String(msg.payload?.playerId || makeId('p'));
+        const requestedId = String(msg.payload?.playerId || '');
+        const playerId = PLAYER_ID_PATTERN.test(requestedId) ? requestedId : makeId('p');
         const name = String(msg.payload?.name || 'Builder').replace(/[<>]/g, '').slice(0, 20) || 'Builder';
         const color =
-          typeof msg.payload?.color === 'string'
+          typeof msg.payload?.color === 'string' && HEX_COLOR_PATTERN.test(msg.payload.color)
             ? msg.payload.color
             : PRESET_COLORS[room.players.size % PRESET_COLORS.length];
 
-        // Detach any prior socket for this playerId
+        // Only the device holding this player's secret token may join as them
+        const knownToken = room.tokens.get(playerId);
+        let issuedToken: string | null = null;
+        if (knownToken) {
+          if (!tokensMatch(knownToken, msg.payload?.token)) {
+            sendJson(ws, {
+              type: 'error',
+              payload: { code: 'auth_refused', message: 'This city belongs to another device.' },
+            });
+            ws.close();
+            return;
+          }
+        } else {
+          issuedToken = createPlayerToken();
+          room.tokens.set(playerId, issuedToken);
+        }
+
+        // Detach any prior socket for this playerId (same owner reconnecting from a new tab)
         const prevSocket = room.sockets.get(playerId);
         if (prevSocket && prevSocket !== ws) {
           prevSocket.close();
@@ -1009,6 +1051,12 @@ async function startServer(): Promise<void> {
           realm.bannerColor = player.color;
         }
 
+        if (issuedToken) {
+          sendJson(ws, {
+            type: 'auth:token' as unknown as ServerToClientMessage['type'],
+            payload: { roomId: room.roomId, playerId, token: issuedToken },
+          });
+        }
         recalculateContinent(room.continent, Array.from(room.realms.values()));
         sendJson(ws, {
           type: 'realm:init' as unknown as ServerToClientMessage['type'],

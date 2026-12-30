@@ -89,6 +89,27 @@ function getStoredTenantProfile(): TenantProfile {
   return { id, name: 'Alex', unitCode: 'MY-01', color, householdVoids: 1 };
 }
 
+// Secret token the server issues on a player's first join. It proves this device owns the city.
+function playerTokenKey(roomId: string): string {
+  return `aim_player_token:${roomId}`;
+}
+
+function getStoredPlayerToken(roomId: string): string | undefined {
+  try {
+    return localStorage.getItem(playerTokenKey(roomId)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function storePlayerToken(roomId: string, token: string): void {
+  try {
+    localStorage.setItem(playerTokenKey(roomId), token);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function getRoomFromUrl(): string {
   const params = new URLSearchParams(window.location.search);
   return (params.get('room') || 'city-1').replace(/[^a-zA-Z0-9_-]/g, '') || 'city-1';
@@ -228,6 +249,7 @@ export default function App() {
     if (!joined) return;
     let disposed = false;
     let reconnectTimer = 0;
+    let refused = false;
 
     const connect = () => {
       if (disposed) return;
@@ -245,6 +267,7 @@ export default function App() {
               playerId: tenantProfile.id,
               name: tenantProfile.name,
               color: tenantProfile.color,
+              token: getStoredPlayerToken(roomId),
             },
           })
         );
@@ -261,6 +284,12 @@ export default function App() {
         const pl = msg.payload;
         const msgType = String(msg.type);
 
+        if (msgType === 'auth:token') {
+          if (typeof pl.token === 'string' && pl.playerId === tenantProfile.id) {
+            storePlayerToken(String(pl.roomId || roomId), pl.token);
+          }
+          return;
+        }
         if (msgType === 'realm:init') {
           const list = pl.realms as PlayerRealm[];
           if (Array.isArray(list) && list.length > 0) {
@@ -315,13 +344,14 @@ export default function App() {
           return;
         }
         if (msgType === 'error') {
+          if (pl.code === 'auth_refused') refused = true;
           showToast(String(pl.message || 'District sync error'));
         }
       };
 
       ws.onclose = () => {
         setConnected(false);
-        if (!disposed) {
+        if (!disposed && !refused) {
           reconnectTimer = window.setTimeout(connect, 1800);
         }
       };
