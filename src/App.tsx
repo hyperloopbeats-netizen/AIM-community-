@@ -58,9 +58,26 @@ import { mergeRealmTick } from './lib/mergeRealmTick.ts';
 import { loadGraphicsLevel, saveGraphicsLevel, type GraphicsLevel } from './lib/graphics.ts';
 import { getLiveStat, liveStatSetters, subscribeLiveStat, useLiveStat } from './lib/liveStats.ts';
 
-function getStoredTenantProfile(): TenantProfile {
+const PROFILE_KEY = 'aim_tenant_profile';
+
+/** Moves profiles saved under the old Forgebound keys to the AIM keys, once. */
+function migrateLegacyProfileKeys(): void {
   try {
-    const raw = localStorage.getItem('forgebound_tenant_profile');
+    if (localStorage.getItem(PROFILE_KEY)) return;
+    const old = localStorage.getItem('forgebound_tenant_profile');
+    if (old) {
+      localStorage.setItem(PROFILE_KEY, old);
+      localStorage.removeItem('forgebound_tenant_profile');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getStoredTenantProfile(): TenantProfile {
+  migrateLegacyProfileKeys();
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<TenantProfile>;
       if (parsed && parsed.id && parsed.name) {
@@ -301,7 +318,7 @@ export default function App() {
           return;
         }
 
-        const pl = msg.payload;
+        const pl = msg.payload as Record<string, unknown>;
         const msgType = String(msg.type);
 
         if (msgType === 'auth:token') {
@@ -456,11 +473,8 @@ export default function App() {
     setTenantProfile(nextProfile);
     setRoomId(opts.roomId);
     try {
-      localStorage.setItem('forgebound_tenant_profile', JSON.stringify(nextProfile));
-      localStorage.setItem(
-        'forgebound_profile',
-        JSON.stringify({ id: nextProfile.id, name: nextProfile.name, color: nextProfile.color })
-      );
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(nextProfile));
+      localStorage.removeItem('forgebound_profile');
     } catch {
       // ignore
     }

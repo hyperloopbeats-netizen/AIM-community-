@@ -35,6 +35,7 @@ function secondsUntilNextDay(now: number): number {
 
 export function aiBudgetOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): AiBudgetOptions {
   const num = (v: string | undefined, fallback: number) => {
+    if (v === undefined || v.trim() === '') return fallback;
     const n = Number(v);
     return Number.isFinite(n) && n >= 0 ? n : fallback;
   };

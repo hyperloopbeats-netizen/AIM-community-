@@ -8,3 +8,4 @@ coverage/
 !.env.example
 # Saved cities and other runtime data
 data/
+dist-server/

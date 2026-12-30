@@ -1668,6 +1668,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                       type="text"
                       disabled={!props.isOwnRealm}
                       value={aiDraft}
+                      maxLength={320}
                       onChange={(e) => setAiDraft(e.target.value)}
                       placeholder={
                         props.isOwnRealm

@@ -49,3 +49,13 @@ test('counters survive a restart through the store', async () => {
   const refused = second.check('p1');
   assert.equal(refused.ok === false && refused.reason, 'cooldown');
 });
+
+test('empty environment values fall back to the defaults', async () => {
+  const { aiBudgetOptionsFromEnv } = await import('../server/aiBudget.ts');
+  assert.deepEqual(aiBudgetOptionsFromEnv({ AI_PER_PLAYER_DAILY: '', AI_GLOBAL_DAILY: ' ' }), {
+    cooldownMs: 20_000,
+    perPlayerDaily: 30,
+    globalDaily: 500,
+  });
+  assert.equal(aiBudgetOptionsFromEnv({ AI_GLOBAL_DAILY: '0' }).globalDaily, 0);
+});

@@ -55,7 +55,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* City backdrop */}
       {!imgFailed && (
         <img
-          src="/src/assets/images/condo_city_login_vista_1798604475373.jpg"
+          src="/src/assets/images/condo_city_login_vista.webp"
           alt="Modern coastal condo residences at dusk"
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
