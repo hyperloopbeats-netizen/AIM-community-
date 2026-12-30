@@ -23,7 +23,7 @@ import {
   BarChart3,
   Sparkles,
 } from 'lucide-react';
-import { PRESET_COLORS } from './shared/starterLevel.ts';
+import { PRESET_COLORS } from './shared/colors.ts';
 import type { ServerToClientMessage } from './shared/types.ts';
 import { TitleScreen } from './components/TitleScreen.tsx';
 import { RealmViewport, type AtmosphereSummary, type CameraPreset } from './components/RealmViewport.tsx';

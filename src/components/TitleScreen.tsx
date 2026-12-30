@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { PRESET_COLORS } from '../shared/starterLevel.ts';
+import { PRESET_COLORS } from '../shared/colors.ts';
 import { PenLine, FileText } from 'lucide-react';
 
 interface TitleScreenProps {
