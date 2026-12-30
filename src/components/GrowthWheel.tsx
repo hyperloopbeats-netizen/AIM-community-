@@ -129,7 +129,7 @@ export const GrowthWheel: React.FC<GrowthWheelProps> = ({
         onClick={onOpen}
         title="Open Wheel of Growth"
         aria-label="Open Wheel of Growth"
-        className={`pointer-events-auto flex items-center gap-1 rounded-r-lg border border-l-0 border-white/22 bg-[#06101B]/56 px-1.5 py-2 text-[9px] font-semibold text-white/90 shadow-lg hover:bg-[#0B1C2E]/78 cursor-pointer transition-all duration-300 ease-out ${
+        className={`pointer-events-auto flex items-center gap-1 rounded-r-lg border border-l-0 border-white/22 bg-[#06101B]/56 px-1.5 py-2 text-xs font-semibold text-white/90 shadow-lg hover:bg-[#0B1C2E]/78 cursor-pointer transition-all duration-300 ease-out ${
           open ? '-translate-x-full opacity-0 pointer-events-none' : 'translate-x-0 opacity-100'
         }`}
       >
@@ -151,7 +151,7 @@ export const GrowthWheel: React.FC<GrowthWheelProps> = ({
       >
         {/* Tiny glass header with explicit close (X) button */}
         <div className="flex items-center justify-between border-b border-white/12 px-2 py-1">
-          <div className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-white/90">
+          <div className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-white/90">
             <Compass className="h-3 w-3 text-emerald-300 shrink-0" />
             <span>Wheel of Growth</span>
           </div>
@@ -301,7 +301,7 @@ export const GrowthWheel: React.FC<GrowthWheelProps> = ({
             </text>
           </svg>
 
-          <div className="mt-0.5 flex w-full items-center justify-between px-0.5 text-[9px] font-mono tabular-nums text-white/80">
+          <div className="mt-0.5 flex w-full items-center justify-between px-0.5 text-xs font-mono tabular-nums text-white/80">
             <span className="flex items-center gap-0.5" title="Noise">
               <Volume2 className="h-2.5 w-2.5 text-amber-300" />
               {pollution.noise}
@@ -321,7 +321,7 @@ export const GrowthWheel: React.FC<GrowthWheelProps> = ({
           </div>
         </div>
 
-        <div className="border-t border-white/12 bg-[#030A13]/40 px-2 py-1.5 space-y-1 text-[9px]">
+        <div className="border-t border-white/12 bg-[#030A13]/40 px-2 py-1.5 space-y-1 text-xs">
           <div className="flex items-center justify-between gap-1">
             <span className="flex items-center gap-1 font-semibold text-white truncate">
               <span
@@ -332,12 +332,12 @@ export const GrowthWheel: React.FC<GrowthWheelProps> = ({
             </span>
             <span className="font-mono text-white/65 shrink-0">{activeRec.urgency}%</span>
           </div>
-          <div className="text-[9px] leading-tight text-white/75">{activeRec.deltaSummary}</div>
+          <div className="text-xs leading-tight text-white/75">{activeRec.deltaSummary}</div>
           <div className="flex flex-wrap gap-1">
             {activeRec.affectedAreas.map((area) => (
               <span
                 key={area}
-                className="rounded border border-white/14 bg-white/8 px-1 py-0.5 text-[8px] font-medium text-white/85 whitespace-nowrap"
+                className="rounded border border-white/14 bg-white/8 px-1 py-0.5 text-xs font-medium text-white/85 whitespace-nowrap"
               >
                 {area}
               </span>
@@ -351,7 +351,7 @@ export const GrowthWheel: React.FC<GrowthWheelProps> = ({
               borderColor: `${activeRec.color}88`,
               backgroundColor: `${activeRec.color}28`,
             }}
-            className="mt-0.5 flex w-full items-center justify-center gap-1 rounded border py-1 text-[9px] font-semibold text-white hover:brightness-125 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+            className="mt-0.5 flex w-full items-center justify-center gap-1 rounded border py-1 text-xs font-semibold text-white hover:brightness-125 disabled:opacity-40 cursor-pointer whitespace-nowrap"
           >
             <Hammer className="h-2.5 w-2.5" />
             <span>Build {BUILDING_CATALOG[activeRec.kind].shortName}</span>

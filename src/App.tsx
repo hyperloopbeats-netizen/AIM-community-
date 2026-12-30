@@ -55,6 +55,7 @@ import type {
 } from './shared/realmTypes.ts';
 import { studioAudio } from './lib/audio.ts';
 import { mergeRealmTick } from './lib/mergeRealmTick.ts';
+import { loadGraphicsLevel, saveGraphicsLevel, type GraphicsLevel } from './lib/graphics.ts';
 import { getLiveStat, liveStatSetters, subscribeLiveStat, useLiveStat } from './lib/liveStats.ts';
 
 function getStoredTenantProfile(): TenantProfile {
@@ -179,6 +180,7 @@ export default function App() {
   const [clockPaused, setClockPaused] = useState(false);
   const [timeJump, setTimeJump] = useState<{ hour: number; nonce: number } | null>(null);
   const [weatherOverride, setWeatherOverride] = useState<WeatherKind | 'auto'>('auto');
+  const [graphics, setGraphics] = useState<GraphicsLevel>(() => loadGraphicsLevel());
   const [citizenRanks, setCitizenRanks] = useState<CitizenRankEntry[]>([]);
   const [inspectedCitizen, setInspectedCitizen] = useState<CitizenFileRecord | null>(null);
   // Stats from the 3D view live in a small store (src/lib/liveStats.ts) so they don't re-render the whole app
@@ -589,20 +591,20 @@ export default function App() {
   const negDistCount = nbState?.activeDisturbances.filter((d) => !d.positive).length ?? 0;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#061220] text-slate-100 select-none">
+    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#061220] text-slate-100 select-none">
       {/* Ultra-minimal translucent coastal bar — zero clutter over the view */}
       <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#06101B]/38 px-2.5 sm:px-3">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-display text-xs sm:text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0">
             AIM Community
           </span>
-          <span className="hidden sm:inline text-[9px] font-medium text-cyan-200/70 whitespace-nowrap shrink-0">
+          <span className="hidden sm:inline text-xs font-medium text-cyan-200/70 whitespace-nowrap shrink-0">
             a coastal getaway
           </span>
           <button
             type="button"
             onClick={handleCopyInvite}
-            className="hidden md:flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[9px] text-white/65 hover:text-cyan-200 cursor-pointer whitespace-nowrap"
+            className="hidden md:flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-xs text-white/65 hover:text-cyan-200 cursor-pointer whitespace-nowrap"
             title="Copy coastal island invite link"
           >
             <span className="font-mono">{roomId}</span>
@@ -620,7 +622,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setHudOpen((v) => !v)}
-            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
               hudOpen
                 ? 'border-cyan-300/50 bg-cyan-400/22 text-cyan-100'
                 : 'border-white/14 bg-white/[0.05] text-white/80 hover:bg-white/12'
@@ -636,7 +638,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setAutoOrbit((v) => !v)}
-            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
               autoOrbit
                 ? 'border-emerald-300/40 bg-emerald-400/18 text-emerald-200'
                 : 'border-white/14 bg-white/[0.05] text-white/75 hover:bg-white/12'
@@ -649,7 +651,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleFocusMyUnit}
-            className="flex items-center gap-1 rounded-md border border-cyan-300/35 bg-cyan-400/16 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-400/28 cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1 rounded-md border border-cyan-300/35 bg-cyan-400/16 px-2 py-0.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-400/28 cursor-pointer whitespace-nowrap"
             title="Follow your resident tenant & dependent child voids"
           >
             <Navigation className="h-2.5 w-2.5" />
@@ -710,12 +712,13 @@ export default function App() {
             onAtmosphereUpdate={liveStatSetters.atmosphere}
             onCommEvents={handleCommEvents}
             onTreeGrowthUpdate={liveStatSetters.treeGrowth}
+            graphics={graphics}
           />
 
           {/* Slide-off Top Glass Resource / Vibe / Pollution HUD Strip */}
-          <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex flex-col items-center gap-1 px-2">
+          <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-20 flex flex-col items-center gap-1 px-[max(0.5rem,env(safe-area-inset-left))]">
             <div
-              className={`pointer-events-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-lg border border-white/18 bg-[#06101B]/56 px-2.5 py-1 text-[10px] text-white shadow-lg tabular-nums transition-all duration-300 ease-out ${
+              className={`pointer-events-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-lg border border-white/18 bg-[#06101B]/56 px-2.5 py-1 text-xs text-white shadow-lg tabular-nums transition-all duration-300 ease-out ${
                 hudOpen ? 'translate-y-0 opacity-100' : '-translate-y-12 opacity-0 pointer-events-none'
               }`}
             >
@@ -756,7 +759,7 @@ export default function App() {
                 >
                   <Sparkles className="h-2.5 w-2.5 shrink-0" />
                   <span className="font-mono font-semibold">{Math.round(activeRealm.economy.specialty.stock)}</span>
-                  <span className="hidden sm:inline text-[9px]">{SPECIALTY_META[activeRealm.economy.specialty.key].shortLabel}</span>
+                  <span className="hidden sm:inline text-xs">{SPECIALTY_META[activeRealm.economy.specialty.key].shortLabel}</span>
                 </button>
               )}
               <div className="flex items-center gap-0.5 border-l border-white/15 pl-2" title="Tenants / Capacity">
@@ -774,7 +777,7 @@ export default function App() {
                     setDockCollapsed(false);
                     setDockTab('vibe');
                   }}
-                  className="flex items-center gap-1 border-l border-white/15 pl-2 text-[9px] hover:opacity-90 cursor-pointer"
+                  className="flex items-center gap-1 border-l border-white/15 pl-2 text-xs hover:opacity-90 cursor-pointer"
                   title="Open Neighborhood Vibe & Civic Actions"
                   style={{ color: nbState.vibeColor }}
                 >
@@ -785,7 +788,7 @@ export default function App() {
               )}
 
               {/* Inline Pollution micro-meters: Noise, Damage, Anger */}
-              <div className="flex items-center gap-1.5 border-l border-white/15 pl-2 text-[9px] font-mono" title="Urban Pressure: Noise / Damage / Anger">
+              <div className="flex items-center gap-1.5 border-l border-white/15 pl-2 text-xs font-mono" title="Urban Pressure: Noise / Damage / Anger">
                 <span className="flex items-center gap-0.5 text-amber-300">
                   <Volume2 className="h-2.5 w-2.5" />
                   {livePollution.noise}
@@ -807,7 +810,7 @@ export default function App() {
                   setDockCollapsed(false);
                   setDockTab('comms');
                 }}
-                className="flex items-center gap-1 border-l border-white/15 pl-2 text-[9px] text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                className="flex items-center gap-1 border-l border-white/15 pl-2 text-xs text-emerald-300 hover:text-emerald-200 cursor-pointer"
                 title="Citizen Sentiment (+1/0/-1) & Global Ranks JSON"
               >
                 <MessageSquare className="h-2.5 w-2.5" />
@@ -821,7 +824,7 @@ export default function App() {
                   setDockCollapsed(false);
                   setDockTab('daemons');
                 }}
-                className="flex items-center gap-1 border-l border-white/15 pl-2 text-[9px] text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                className="flex items-center gap-1 border-l border-white/15 pl-2 text-xs text-emerald-300 hover:text-emerald-200 cursor-pointer"
                 title="Sylva Tree Growth Tracker & 11 Daemons"
               >
                 <Trees className="h-2.5 w-2.5" />
@@ -835,7 +838,7 @@ export default function App() {
                   setDockCollapsed(false);
                   setDockTab('daemons');
                 }}
-                className="flex items-center gap-1 border-l border-white/15 pl-2 text-[9px] text-white/85 hover:text-white cursor-pointer"
+                className="flex items-center gap-1 border-l border-white/15 pl-2 text-xs text-white/85 hover:text-white cursor-pointer"
                 title="Open 11 Daemons, Time & Weather"
               >
                 <LiveClockChip />
@@ -852,7 +855,7 @@ export default function App() {
               </button>
             </div>
             {toast && (
-              <div className="rounded-md border border-cyan-300/40 bg-[#06101B]/72 px-2.5 py-0.5 text-[10px] font-medium text-cyan-100 shadow-lg">
+              <div className="rounded-md border border-cyan-300/40 bg-[#06101B]/72 px-2.5 py-0.5 text-xs font-medium text-cyan-100 shadow-lg">
                 {toast}
               </div>
             )}
@@ -990,6 +993,11 @@ export default function App() {
             onJumpTime={(hour) => setTimeJump({ hour, nonce: Date.now() })}
             weatherOverride={weatherOverride}
             onWeatherChange={setWeatherOverride}
+            graphics={graphics}
+            onGraphicsChange={(level) => {
+              setGraphics(level);
+              saveGraphicsLevel(level);
+            }}
             onMarketTrade={(mode, resource, amount) =>
               sendRealmWs('realm:trade', { targetOwnerId: 'market', mode, resource, amount })
             }

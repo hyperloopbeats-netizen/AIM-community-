@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { GRAPHICS_PRESETS, type GraphicsLevel } from '../lib/graphics.ts';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
@@ -108,6 +109,8 @@ interface RealmViewportProps {
   groveTrigger?: number;
   autoOrbit?: boolean;
   onUserInteract?: () => void;
+  /** Graphics quality; Battery and Balanced are lighter on phones. */
+  graphics?: GraphicsLevel;
 }
 
 const _mat4 = new THREE.Matrix4();
@@ -392,6 +395,8 @@ export const RealmViewport: React.FC<RealmViewportProps> = (props) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
+  // Set by the main scene effect; applies a graphics level to the live renderer
+  const applyGraphicsRef = useRef<((level: GraphicsLevel) => void) | null>(null);
 
   const sceneRef = useRef<{
     scene: THREE.Scene;
@@ -492,16 +497,17 @@ export const RealmViewport: React.FC<RealmViewportProps> = (props) => {
     if (!container) return;
 
     const isSoftwareGl = detectSoftwareGl();
+    const initialGraphics = GRAPHICS_PRESETS[propsRef.current.graphics ?? 'high'];
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
+      antialias: !isSoftwareGl && initialGraphics.antialias,
       powerPreference: 'high-performance',
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.04;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, initialGraphics.maxPixelRatio));
+    renderer.shadowMap.enabled = !isSoftwareGl && initialGraphics.shadows;
+    renderer.shadowMap.type = initialGraphics.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.domElement.style.touchAction = 'none';
     renderer.domElement.style.userSelect = 'none';
@@ -536,8 +542,8 @@ export const RealmViewport: React.FC<RealmViewportProps> = (props) => {
 
     const sunLight = new THREE.DirectionalLight('#FFF5DA', 2.55);
     sunLight.position.set(62, 78, 48);
-    sunLight.castShadow = !isSoftwareGl;
-    const shadowSize = isSoftwareGl ? 1024 : 2048;
+    sunLight.castShadow = !isSoftwareGl && initialGraphics.shadows;
+    const shadowSize = isSoftwareGl ? 1024 : initialGraphics.shadowMapSize;
     sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     sunLight.shadow.camera.left = -78;
     sunLight.shadow.camera.right = 78;
@@ -1747,6 +1753,31 @@ export const RealmViewport: React.FC<RealmViewportProps> = (props) => {
     };
     window.addEventListener('resize', onResize);
 
+    applyGraphicsRef.current = (level: GraphicsLevel) => {
+      if (isSoftwareGl) return;
+      const g = GRAPHICS_PRESETS[level];
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, g.maxPixelRatio));
+      const shadowType = g.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+      const shadowChanged = renderer.shadowMap.enabled !== g.shadows || renderer.shadowMap.type !== shadowType;
+      renderer.shadowMap.enabled = g.shadows;
+      renderer.shadowMap.type = shadowType;
+      sunLight.castShadow = g.shadows;
+      if (sunLight.shadow.mapSize.x !== g.shadowMapSize) {
+        sunLight.shadow.mapSize.set(g.shadowMapSize, g.shadowMapSize);
+        sunLight.shadow.map?.dispose();
+        sunLight.shadow.map = null;
+      }
+      if (shadowChanged) {
+        // Materials compile shadow support in, so they must rebuild after a change
+        scene.traverse((obj) => {
+          const mat = (obj as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+          if (Array.isArray(mat)) mat.forEach((m) => (m.needsUpdate = true));
+          else if (mat) mat.needsUpdate = true;
+        });
+      }
+      renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight));
+    };
+
     const onContextLost = (ev: Event) => ev.preventDefault();
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
@@ -1801,8 +1832,19 @@ export const RealmViewport: React.FC<RealmViewportProps> = (props) => {
       frameId = window.setTimeout(poll, 5);
     };
 
+    let lastFrameAt = 0;
     const tick = () => {
       if (disposed) return;
+      // Battery mode caps the frame rate
+      const maxFps = GRAPHICS_PRESETS[propsRef.current.graphics ?? 'high'].maxFps;
+      if (maxFps > 0 && !isSoftwareGl) {
+        const t = performance.now();
+        if (t - lastFrameAt < 1000 / maxFps - 2) {
+          frameId = requestAnimationFrame(tick);
+          return;
+        }
+        lastFrameAt = t;
+      }
       const dt = Math.min(0.05, clock.getDelta());
       const elapsed = clock.elapsedTime;
       const st = sceneRef.current;
@@ -2592,8 +2634,13 @@ export const RealmViewport: React.FC<RealmViewportProps> = (props) => {
         container.removeChild(renderer.domElement);
       }
       sceneRef.current = null;
+      applyGraphicsRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    applyGraphicsRef.current?.(props.graphics ?? 'high');
+  }, [props.graphics]);
 
   useEffect(() => {
     const st = sceneRef.current;

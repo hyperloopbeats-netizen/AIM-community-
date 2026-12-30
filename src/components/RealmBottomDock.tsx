@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLiveStat } from '../lib/liveStats.ts';
+import { GRAPHICS_LABELS, type GraphicsLevel } from '../lib/graphics.ts';
 import {
   ChevronDown,
   ChevronUp,
@@ -123,6 +124,8 @@ interface RealmBottomDockProps {
   onJumpTime: (hour: number) => void;
   weatherOverride: WeatherKind | 'auto';
   onWeatherChange: (w: WeatherKind | 'auto') => void;
+  graphics: GraphicsLevel;
+  onGraphicsChange: (level: GraphicsLevel) => void;
   onMarketTrade: (mode: 'buy' | 'sell', resource: ResourceKey, amount: number) => void;
   onSendGift: (targetOwnerId: string, resource: ResourceKey, amount: number) => void;
   onBarter: (targetOwnerId: string, giveResource: ResourceKey, giveAmount: number, wantResource: ResourceKey) => void;
@@ -270,10 +273,10 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
   );
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center px-2 pb-2">
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center px-[max(0.5rem,env(safe-area-inset-left))] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]">
       {/* Selected building floating glass action chip */}
       {selectedBuilding && props.isOwnRealm && (
-        <div className="pointer-events-auto mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/45 bg-[#06101B]/68 px-2.5 py-1 text-[10px] text-white shadow-xl">
+        <div className="pointer-events-auto mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/45 bg-[#06101B]/68 px-2.5 py-1 text-xs text-white shadow-xl">
           <div className="flex items-center gap-1.5">
             <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: BUILDING_CATALOG[selectedBuilding.kind].accentColor }} />
             <span className="font-semibold text-white">
@@ -289,7 +292,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
             <button
               type="button"
               onClick={() => props.onInspectBuilding(selectedBuilding.id)}
-              className="flex items-center gap-1 rounded border border-sky-400/45 bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-medium text-sky-100 hover:bg-sky-500/30 cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1 rounded border border-sky-400/45 bg-sky-500/20 px-1.5 py-0.5 text-xs font-medium text-sky-100 hover:bg-sky-500/30 cursor-pointer whitespace-nowrap"
             >
               <DoorOpen className="h-2.5 w-2.5" />
               <span>Inside</span>
@@ -303,7 +306,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                 type="button"
                 disabled={!ok}
                 onClick={() => props.onUpgradeBuilding(selectedBuilding.id)}
-                className="flex items-center gap-1 rounded border border-amber-300/50 bg-amber-400/25 px-1.5 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-400/35 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1 rounded border border-amber-300/50 bg-amber-400/25 px-1.5 py-0.5 text-xs font-semibold text-amber-100 hover:bg-amber-400/35 disabled:opacity-40 cursor-pointer whitespace-nowrap"
               >
                 <ArrowUpCircle className="h-2.5 w-2.5" />
                 <span>Up ({formatCost(cost)})</span>
@@ -314,7 +317,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
             <button
               type="button"
               onClick={() => props.onDemolishBuilding(selectedBuilding.id)}
-              className="flex items-center gap-1 rounded border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1 rounded border border-rose-400/40 bg-rose-500/15 px-1.5 py-0.5 text-xs text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
             >
               <Trash2 className="h-2.5 w-2.5" />
               <span>Del</span>
@@ -378,7 +381,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
         type="button"
         onClick={props.onToggleCollapsed}
         aria-label={props.collapsed ? 'Open menu' : 'Close menu'}
-        className={`pointer-events-auto flex items-center gap-1 rounded-t-md border border-b-0 border-white/22 bg-[#06101B]/56 px-3 py-1 text-[9px] font-semibold uppercase tracking-wider text-white/85 hover:text-white cursor-pointer transition-all duration-300 ease-out ${
+        className={`pointer-events-auto flex items-center gap-1 rounded-t-md border border-b-0 border-white/22 bg-[#06101B]/56 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-white/85 hover:text-white cursor-pointer transition-all duration-300 ease-out ${
           props.collapsed ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none absolute bottom-0'
         }`}
       >
@@ -388,7 +391,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
 
       {/* Main bottom glass dock — smoothly slides down off bottom edge when closed */}
       <div
-        className={`w-full max-w-[980px] rounded-xl border border-white/18 bg-[#06101B]/58 shadow-2xl overflow-hidden text-white transition-all duration-300 ease-out ${
+        className={`w-full max-w-[980px] max-h-[75dvh] rounded-xl border border-white/18 bg-[#06101B]/58 shadow-2xl overflow-y-auto overscroll-contain text-white transition-all duration-300 ease-out ${
           props.collapsed
             ? 'pointer-events-none translate-y-[calc(100%+16px)] opacity-0 absolute bottom-0'
             : 'pointer-events-auto translate-y-0 opacity-100'
@@ -418,7 +421,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                   type="button"
                   onClick={() => props.onTabChange(t.id)}
                   style={active ? { backgroundColor: `${t.color}2A`, borderColor: `${t.color}88` } : undefined}
-                  className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                  className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
                     active
                       ? 'text-white'
                       : 'border-transparent text-white/70 hover:text-white hover:bg-white/8'
@@ -431,7 +434,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
             })}
           </div>
 
-          <div className="flex items-center gap-1 text-[9px]">
+          <div className="flex items-center gap-1 text-xs">
             <button
               type="button"
               onClick={props.onTogglePlacementGrid}
@@ -464,7 +467,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                   key={cp}
                   type="button"
                   onClick={() => props.onCameraPreset(cp)}
-                  className={`rounded px-1 py-0.5 capitalize cursor-pointer text-[9px] ${
+                  className={`rounded px-1 py-0.5 capitalize cursor-pointer text-xs ${
                     props.cameraPreset === cp ? 'bg-white/18 text-white font-semibold' : 'text-white/55 hover:text-white'
                   }`}
                 >
@@ -495,7 +498,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         key={cat.id}
                         type="button"
                         onClick={() => setBuildFilter(cat.id)}
-                        className={`rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                        className={`rounded px-2 py-0.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
                           buildFilter === cat.id
                             ? 'bg-white/15 text-white'
                             : 'text-slate-400 hover:text-white'
@@ -506,7 +509,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                     ))}
                   </div>
                   {!props.isOwnRealm && (
-                    <span className="text-[11px] text-amber-300">
+                    <span className="text-xs text-amber-300">
                       Viewing {props.realm.realmName} — return to your realm to build.
                     </span>
                   )}
@@ -534,14 +537,14 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         <div className="flex items-center justify-between gap-1">
                           <div className="flex items-center gap-1 min-w-0">
                             <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: def.accentColor }} />
-                            <span className="text-[10px] font-semibold truncate">{def.shortName}</span>
+                            <span className="text-xs font-semibold truncate">{def.shortName}</span>
                           </div>
-                          <span className="font-mono text-[8px] text-white/45 shrink-0">{supplyTotal}</span>
+                          <span className="font-mono text-xs text-white/45 shrink-0">{supplyTotal}</span>
                         </div>
-                        <div className={`mt-0.5 font-mono text-[9px] tabular-nums ${affordable ? 'text-white/75' : 'text-rose-300'}`}>
+                        <div className={`mt-0.5 font-mono text-xs tabular-nums ${affordable ? 'text-white/75' : 'text-rose-300'}`}>
                           {formatCost(def.cost)}
                         </div>
-                        <div className="text-[8px] text-white/50 truncate">
+                        <div className="text-xs text-white/50 truncate">
                           {def.popCap > 0 ? `+${def.popCap}p ` : ''}
                           {def.storageBonus ? 'stor ' : ''}
                           {def.workers > 0 ? `${def.workers}w` : ''}
@@ -552,7 +555,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                 </div>
 
                 {props.buildKind && props.isOwnRealm && (
-                  <div className="flex items-center justify-between text-[10px] text-amber-200">
+                  <div className="flex items-center justify-between text-xs text-amber-200">
                     <span>
                       Click {props.buildKind === 'dock' ? 'shore' : 'island'} to place{' '}
                       <strong>{BUILDING_CATALOG[props.buildKind].shortName}</strong> (trees clear locally &amp; new growth sprouts away).
@@ -574,7 +577,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
               const nb = eco.neighborhood;
               const dists = nb?.activeDisturbances ?? [];
               return (
-                <div className="grid grid-cols-1 gap-2 lg:grid-cols-12 text-[10px]">
+                <div className="grid grid-cols-1 gap-2 lg:grid-cols-12 text-xs">
                   {/* Vibe Pillars */}
                   <div className="lg:col-span-4 rounded-lg border border-white/12 bg-[#030A13]/45 p-2 space-y-1.5">
                     <div className="flex items-center justify-between">
@@ -586,7 +589,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         {nb?.vibeScore ?? 76} · {nb?.vibeLabel ?? 'Lively'}
                       </span>
                     </div>
-                    <div className="grid grid-cols-3 gap-1.5 font-mono text-[9px] tabular-nums">
+                    <div className="grid grid-cols-3 gap-1.5 font-mono text-xs tabular-nums">
                       {[
                         { label: 'Harmony', val: nb?.harmony ?? 78, col: '#34D399' },
                         { label: 'Buzz', val: nb?.socialEnergy ?? 70, col: '#FBBF24' },
@@ -616,7 +619,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                             onClick={() => props.onCivicAction?.(act)}
                             title={meta.shortDesc}
                             style={{ borderColor: `${meta.color}66`, backgroundColor: `${meta.color}1C` }}
-                            className="flex flex-col items-center gap-0.5 rounded border py-1 text-[8px] font-semibold text-white hover:brightness-125 disabled:opacity-35 cursor-pointer"
+                            className="flex flex-col items-center gap-0.5 rounded border py-1 text-xs font-semibold text-white hover:brightness-125 disabled:opacity-35 cursor-pointer"
                           >
                             <Icon className="h-2.5 w-2.5" style={{ color: meta.color }} />
                             <span>{meta.label}</span>
@@ -628,12 +631,12 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
 
                   {/* Active New People Disturbances */}
                   <div className="lg:col-span-5 space-y-1">
-                    <div className="flex items-center justify-between text-[9px] text-white/70">
+                    <div className="flex items-center justify-between text-xs text-white/70">
                       <span className="font-semibold text-white">New People Disturbances ({dists.length})</span>
                       <span className="font-mono">Resolved: {nb?.disturbancesResolved ?? 0}</span>
                     </div>
                     {dists.length === 0 ? (
-                      <div className="rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-3 text-[9px] text-white/60">
+                      <div className="rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-3 text-xs text-white/60">
                         Peaceful coastline — new tenants &amp; visitors trigger live disturbances or warm block welcomes as your community grows.
                       </div>
                     ) : (
@@ -641,7 +644,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         {dists.map((d) => (
                           <div
                             key={d.id}
-                            className={`min-w-[164px] shrink-0 rounded-lg border p-1.5 space-y-1 text-[9px] ${
+                            className={`min-w-[164px] shrink-0 rounded-lg border p-1.5 space-y-1 text-xs ${
                               d.positive
                                 ? 'border-emerald-400/40 bg-emerald-500/12'
                                 : 'border-rose-400/40 bg-rose-500/12'
@@ -658,13 +661,13 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                                 <MapPin className="h-2.5 w-2.5" />
                               </button>
                             </div>
-                            <div className="text-[8px] text-white/70 line-clamp-2">{d.desc}</div>
+                            <div className="text-xs text-white/70 line-clamp-2">{d.desc}</div>
                             {props.isOwnRealm && (
                               <div className="grid grid-cols-3 gap-1">
                                 <button
                                   type="button"
                                   onClick={() => props.onResolveDisturbance?.(d.id, 'mediate')}
-                                  className="flex items-center justify-center gap-0.5 rounded border border-sky-300/40 bg-sky-400/20 py-0.5 text-[8px] font-semibold text-sky-100 cursor-pointer"
+                                  className="flex items-center justify-center gap-0.5 rounded border border-sky-300/40 bg-sky-400/20 py-0.5 text-xs font-semibold text-sky-100 cursor-pointer"
                                 >
                                   <Handshake className="h-2 w-2" />
                                   12g
@@ -672,14 +675,14 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                                 <button
                                   type="button"
                                   onClick={() => props.onResolveDisturbance?.(d.id, 'quiet_hours')}
-                                  className="rounded border border-white/20 bg-white/10 py-0.5 text-[8px] font-semibold text-white/90 cursor-pointer"
+                                  className="rounded border border-white/20 bg-white/10 py-0.5 text-xs font-semibold text-white/90 cursor-pointer"
                                 >
                                   Hush
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => props.onResolveDisturbance?.(d.id, 'welcome')}
-                                  className="flex items-center justify-center gap-0.5 rounded border border-emerald-300/45 bg-emerald-400/22 py-0.5 text-[8px] font-semibold text-emerald-100 cursor-pointer"
+                                  className="flex items-center justify-center gap-0.5 rounded border border-emerald-300/45 bg-emerald-400/22 py-0.5 text-xs font-semibold text-emerald-100 cursor-pointer"
                                 >
                                   <Heart className="h-2 w-2" />
                                   Host
@@ -694,8 +697,8 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
 
                   {/* Live Citizen Interaction Snapshot */}
                   <div className="lg:col-span-3 rounded-lg border border-white/12 bg-[#030A13]/45 p-1.5 space-y-1">
-                    <div className="font-semibold text-[9px] text-white">Live Citizen Actions</div>
-                    <div className="space-y-0.5 max-h-[78px] overflow-y-auto studio-scroll text-[8px]">
+                    <div className="font-semibold text-xs text-white">Live Citizen Actions</div>
+                    <div className="space-y-0.5 max-h-[78px] overflow-y-auto studio-scroll text-xs">
                       {villagerRoster.slice(0, 6).map((v) => (
                         <div key={v.id} className="flex items-center justify-between gap-1 rounded bg-white/[0.03] px-1.5 py-0.5">
                           <span className="truncate text-white/85">
@@ -722,12 +725,12 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
               <div className="grid grid-cols-1 gap-2 lg:grid-cols-12">
                 {/* Global Citizen Ranks List */}
                 <div className="lg:col-span-7 space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
+                  <div className="flex items-center justify-between text-xs">
                     <span className="flex items-center gap-1 font-semibold text-white">
                       <MessageSquare className="h-3 w-3 text-emerald-300" />
                       Global Ranks JSON (0–100)
                     </span>
-                    <span className="font-mono text-[9px] text-white/55">
+                    <span className="font-mono text-xs text-white/55">
                       data/citizen_ranks.json · {(props.citizenRanks ?? []).length} ranked
                     </span>
                   </div>
@@ -747,15 +750,15 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                                 : 'border-white/12 bg-white/[0.04] hover:bg-white/[0.08]'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-1 text-[10px]">
+                            <div className="flex items-center justify-between gap-1 text-xs">
                               <span className="font-semibold text-white truncate">{c.name}</span>
                               <span className="font-mono font-bold text-cyan-200 tabular-nums">{c.rank}</span>
                             </div>
-                            <div className="flex items-center justify-between text-[8px] text-white/60 mt-0.5">
+                            <div className="flex items-center justify-between text-xs text-white/60 mt-0.5">
                               <span className="truncate">{c.tier}</span>
                               <span className="font-mono capitalize text-amber-200/90">{c.lastType}</span>
                             </div>
-                            <div className="mt-1 flex items-center justify-between font-mono text-[8px] tabular-nums">
+                            <div className="mt-1 flex items-center justify-between font-mono text-xs tabular-nums">
                               <span className="text-emerald-300">+{c.positiveCount}</span>
                               <span className="text-white/55">0:{c.neutralCount}</span>
                               <span className="text-rose-300">-{c.negativeCount}</span>
@@ -774,7 +777,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                               />
                             </div>
                             {liveV?.balcony && (
-                              <div className="mt-0.5 text-[8px] text-cyan-300 truncate">On balcony</div>
+                              <div className="mt-0.5 text-xs text-cyan-300 truncate">On balcony</div>
                             )}
                           </button>
                         );
@@ -787,11 +790,11 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                           onClick={() => props.onInspectCitizenFile?.(v.id)}
                           className="min-w-[132px] shrink-0 rounded-lg border border-white/12 bg-white/[0.04] px-2 py-1 text-left cursor-pointer hover:bg-white/[0.08]"
                         >
-                          <div className="flex items-center justify-between gap-1 text-[10px]">
+                          <div className="flex items-center justify-between gap-1 text-xs">
                             <span className="font-semibold text-white truncate">{v.name}</span>
                             <span className="font-mono text-cyan-200">{v.rank ?? 50}</span>
                           </div>
-                          <div className="text-[8px] text-white/60 truncate">{v.activity}</div>
+                          <div className="text-xs text-white/60 truncate">{v.activity}</div>
                         </button>
                       ))
                     )}
@@ -799,7 +802,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                 </div>
 
                 {/* Individual Citizen JSON File Inspector */}
-                <div className="lg:col-span-5 rounded-lg border border-white/14 bg-[#030A13]/55 px-2.5 py-1.5 text-[9px] space-y-1">
+                <div className="lg:col-span-5 rounded-lg border border-white/14 bg-[#030A13]/55 px-2.5 py-1.5 text-xs space-y-1">
                   <div className="flex items-center justify-between">
                     <span className="flex items-center gap-1 font-semibold text-cyan-200">
                       <FileJson className="h-3 w-3" />
@@ -811,7 +814,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                       <button
                         type="button"
                         onClick={() => props.onFollowVillager(props.inspectedCitizen!.id)}
-                        className="flex items-center gap-0.5 rounded border border-sky-400/45 bg-sky-400/18 px-1.5 py-0.5 text-[8px] text-sky-100 cursor-pointer"
+                        className="flex items-center gap-0.5 rounded border border-sky-400/45 bg-sky-400/18 px-1.5 py-0.5 text-xs text-sky-100 cursor-pointer"
                       >
                         <Navigation className="h-2.5 w-2.5" />
                         Cam
@@ -839,7 +842,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                       {props.inspectedCitizen.conversations.slice(0, 5).map((ev) => (
                         <div
                           key={ev.id}
-                          className="flex items-center justify-between gap-1 rounded border border-white/8 bg-white/[0.03] px-1.5 py-0.5 text-[8px]"
+                          className="flex items-center justify-between gap-1 rounded border border-white/8 bg-white/[0.03] px-1.5 py-0.5 text-xs"
                         >
                           <span className="truncate text-white/80">
                             <span
@@ -882,7 +885,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-slate-200">Storage Vaults</span>
                       <span
-                        className={`font-mono text-[10px] uppercase ${
+                        className={`font-mono text-xs uppercase ${
                           logi.chainStatus === 'thriving'
                             ? 'text-emerald-400'
                             : logi.chainStatus === 'balanced'
@@ -903,7 +906,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         const rate = eco.rates[k];
                         return (
                           <div key={k} className="space-y-0.5">
-                            <div className="flex items-center justify-between text-[10px] tabular-nums">
+                            <div className="flex items-center justify-between text-xs tabular-nums">
                               <span className="text-slate-300">{RESOURCE_META[k].label}</span>
                               <span className={pct >= 98 ? 'font-mono text-amber-300' : 'font-mono text-slate-400'}>
                                 {val}/{cap} ({rate >= 0 ? `+${rate}` : rate})
@@ -934,7 +937,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                           disabled={!props.isOwnRealm}
                           onClick={() => props.onToggleAutoWorkers?.(eco.autoWorkers === false)}
                           title="Automatically assign citizens to factories and businesses by live workload need"
-                          className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold cursor-pointer disabled:opacity-45 ${
+                          className={`rounded border px-1.5 py-0.5 text-xs font-semibold cursor-pointer disabled:opacity-45 ${
                             eco.autoWorkers !== false
                               ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
                               : 'border-white/15 bg-white/5 text-slate-400 hover:text-white'
@@ -942,7 +945,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         >
                           {eco.autoWorkers !== false ? 'Auto: ON' : 'Manual'}
                         </button>
-                        <span className="font-mono text-[9px] text-slate-400 tabular-nums">
+                        <span className="font-mono text-xs text-slate-400 tabular-nums">
                           {eco.population}/{eco.popCap}
                         </span>
                       </div>
@@ -954,7 +957,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         const eff = Math.round(logi.sectorEfficiency[sec.id] * 100);
                         const isAuto = eco.autoWorkers !== false;
                         return (
-                          <div key={sec.id} className="grid grid-cols-12 items-center gap-1.5 text-[10px]">
+                          <div key={sec.id} className="grid grid-cols-12 items-center gap-1.5 text-xs">
                             <span className="col-span-3 text-slate-300 font-medium truncate" title={sec.hint}>
                               {sec.label}
                             </span>
@@ -985,7 +988,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                   </div>
 
                   {/* Food Extraction → Refinement → Distribution Priority */}
-                  <div className="lg:col-span-4 rounded-lg bg-[#0D101A] p-2 space-y-1.5 text-[10px]">
+                  <div className="lg:col-span-4 rounded-lg bg-[#0D101A] p-2 space-y-1.5 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-white">Food Priority</span>
                       <span className="font-mono text-lime-300 tabular-nums">
@@ -1018,25 +1021,25 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                     </div>
                     <div className="grid grid-cols-4 gap-1 pt-0.5 text-center font-mono tabular-nums">
                       <div className="rounded bg-[#171C2A] py-1">
-                        <div className="text-[9px] text-slate-400">Extract</div>
+                        <div className="text-xs text-slate-400">Extract</div>
                         <div className="text-lime-300">+{eco.foodFlow.extracted}</div>
                       </div>
                       <div className="rounded bg-[#171C2A] py-1">
-                        <div className="text-[9px] text-slate-400">Refine</div>
+                        <div className="text-xs text-slate-400">Refine</div>
                         <div className="text-amber-300">+{eco.foodFlow.refined}</div>
                       </div>
                       <div className="rounded bg-[#171C2A] py-1">
-                        <div className="text-[9px] text-slate-400">Spoil</div>
+                        <div className="text-xs text-slate-400">Spoil</div>
                         <div className="text-rose-300">-{eco.foodFlow.spoiled}</div>
                       </div>
                       <div className="rounded bg-[#171C2A] py-1">
-                        <div className="text-[9px] text-slate-400">Net</div>
+                        <div className="text-xs text-slate-400">Net</div>
                         <div className={eco.foodFlow.netSurplus >= 0 ? 'text-emerald-300' : 'text-rose-400'}>
                           {eco.foodFlow.netSurplus >= 0 ? `+${eco.foodFlow.netSurplus}` : eco.foodFlow.netSurplus}
                         </div>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-slate-300 font-mono tabular-nums">
+                    <div className="flex items-center justify-between text-xs text-slate-300 font-mono tabular-nums">
                       <span>Workers fed: {Math.round(eco.foodFlow.workerFedRatio * 100)}%</span>
                       <span>Homes fed: {Math.round(eco.foodFlow.housingFedRatio * 100)}%</span>
                     </div>
@@ -1045,7 +1048,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
 
                 {/* Live Tenants & Dependent Child Voids Roster */}
                 <div className="flex items-center gap-2 overflow-x-auto studio-scroll pt-1 border-t border-white/10">
-                  <div className="flex items-center gap-1 text-[10px] font-semibold text-slate-300 shrink-0 pr-1">
+                  <div className="flex items-center gap-1 text-xs font-semibold text-slate-300 shrink-0 pr-1">
                     <Users className="h-3 w-3 text-sky-400" />
                     <span>
                       Tenants ({villagerRoster.length}) · Voids ({childVoids.length})
@@ -1057,7 +1060,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                     return (
                       <div
                         key={v.id}
-                        className={`min-w-[178px] shrink-0 rounded-md border px-2 py-1 flex items-center justify-between gap-2 text-[10px] ${
+                        className={`min-w-[178px] shrink-0 rounded-md border px-2 py-1 flex items-center justify-between gap-2 text-xs ${
                           watching
                             ? 'border-sky-400 bg-sky-500/15'
                             : v.isPlayerTenant
@@ -1076,10 +1079,10 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                               {v.isPlayerTenant ? ' (You)' : ''}
                             </span>
                             {v.unitCode && (
-                              <span className="text-[9px] font-mono text-sky-300 shrink-0">{v.unitCode}</span>
+                              <span className="text-xs font-mono text-sky-300 shrink-0">{v.unitCode}</span>
                             )}
                           </div>
-                          <div className="text-[9px] text-slate-300 truncate">
+                          <div className="text-xs text-slate-300 truncate">
                             {v.activity}
                             {vCount > 0 ? ` · ${vCount} void${vCount > 1 ? 's' : ''}` : ''}
                           </div>
@@ -1133,7 +1136,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         type="button"
                         disabled={!props.isOwnRealm}
                         onClick={() => props.onPolicyChange(eco.taxRate, r)}
-                        className={`flex-1 rounded-md py-1 text-[11px] font-medium capitalize cursor-pointer disabled:opacity-45 ${
+                        className={`flex-1 rounded-md py-1 text-xs font-medium capitalize cursor-pointer disabled:opacity-45 ${
                           eco.rations === r ? 'bg-amber-500 text-[#111520]' : 'bg-[#171C2A] text-slate-300 hover:text-white'
                         }`}
                       >
@@ -1148,7 +1151,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                     <span className="text-slate-300">Market Exchange</span>
                     <span className="font-mono text-emerald-300 tabular-nums">{eco.marketIndex.toFixed(2)}x</span>
                   </div>
-                  <div className="grid grid-cols-5 gap-1 text-[10px]">
+                  <div className="grid grid-cols-5 gap-1 text-xs">
                     {(['wood', 'stone', 'ore', 'food', 'tools'] as const).map((res) => (
                       <div key={res} className="flex flex-col gap-1">
                         <button
@@ -1182,10 +1185,10 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                   <svg viewBox="0 0 220 48" className="h-12 w-full rounded-md bg-[#0D101A] p-1">
                     {spark && <polyline fill="none" stroke="#F59E0B" strokeWidth="2" points={spark} />}
                   </svg>
-                  <div className="text-[10px] text-slate-400 font-mono tabular-nums">
+                  <div className="text-xs text-slate-400 font-mono tabular-nums">
                     +{eco.rates.gold}g · {eco.rates.wood}w · +{eco.rates.stone}s · {eco.rates.ore}o · {eco.rates.food}f · +{eco.rates.tools}t
                   </div>
-                  <div className="flex items-center justify-between gap-2 pt-1 text-[9px] font-mono">
+                  <div className="flex items-center justify-between gap-2 pt-1 text-xs font-mono">
                     <span className="flex items-center gap-1 text-emerald-300">
                       <Trees className="h-2.5 w-2.5" />
                       Tree stock: {Math.round(eco.islandTreeStock ?? 210)}
@@ -1226,7 +1229,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
               return (
               <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
                 {/* Island Specialty Market (Unique Abundant Resource per Island) */}
-                <div className="lg:col-span-4 rounded-lg border border-white/14 bg-[#0D101A]/90 p-2 space-y-1.5 text-[10px]">
+                <div className="lg:col-span-4 rounded-lg border border-white/14 bg-[#0D101A]/90 p-2 space-y-1.5 text-xs">
                   <div className="flex items-center justify-between gap-1">
                     <span className="font-semibold text-white flex items-center gap-1">
                       <Sparkles className="h-3 w-3" style={{ color: mySpecMeta?.color ?? '#38BDF8' }} />
@@ -1240,7 +1243,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                   </div>
                   {mySpec && mySpecMeta && (
                     <>
-                      <div className="text-[9px] text-slate-400 leading-tight">
+                      <div className="text-xs text-slate-400 leading-tight">
                         {mySpecMeta.desc} Live price: <span className="font-mono text-amber-300">{mySpec.unitPrice.toFixed(1)}g</span>/ea
                       </div>
                       <div className="grid grid-cols-3 gap-1">
@@ -1252,7 +1255,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                               type="button"
                               disabled={!props.isOwnRealm || mySpec.stock < amt}
                               onClick={() => props.onSellSpecialty?.(amt)}
-                              className="rounded border border-amber-400/35 bg-amber-500/15 py-1 font-mono text-[9px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-35 cursor-pointer"
+                              className="rounded border border-amber-400/35 bg-amber-500/15 py-1 font-mono text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-35 cursor-pointer"
                             >
                               Sell {amt} → {goldEst}g
                             </button>
@@ -1265,7 +1268,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                             type="button"
                             disabled={!props.isOwnRealm || mySpec.stock < 15 || !partnerSpec}
                             onClick={() => props.onTradeSpecialty?.(activePartner.ownerId, 15, 'specialty')}
-                            className="rounded border border-cyan-400/35 bg-cyan-500/15 py-1 font-mono text-[8px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-35 cursor-pointer truncate px-1"
+                            className="rounded border border-cyan-400/35 bg-cyan-500/15 py-1 font-mono text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-35 cursor-pointer truncate px-1"
                             title={partnerSpecMeta ? `Swap 15 ${mySpecMeta.shortLabel} for ${swapQuote?.receiveAmount ?? 0} ${partnerSpecMeta.label}` : ''}
                           >
                             15→{swapQuote?.receiveAmount ?? 0} {partnerSpecMeta?.shortLabel ?? 'Spec'}
@@ -1274,7 +1277,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                             type="button"
                             disabled={!props.isOwnRealm || mySpec.stock < 15}
                             onClick={() => props.onTradeSpecialty?.(activePartner.ownerId, 15, 'resource', 'wood')}
-                            className="rounded border border-orange-400/35 bg-orange-500/15 py-1 font-mono text-[8px] font-semibold text-orange-200 hover:bg-orange-500/25 disabled:opacity-35 cursor-pointer"
+                            className="rounded border border-orange-400/35 bg-orange-500/15 py-1 font-mono text-xs font-semibold text-orange-200 hover:bg-orange-500/25 disabled:opacity-35 cursor-pointer"
                           >
                             15→{woodQuote?.receiveAmount ?? 0}w
                           </button>
@@ -1282,7 +1285,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                             type="button"
                             disabled={!props.isOwnRealm || mySpec.stock < 15}
                             onClick={() => props.onTradeSpecialty?.(activePartner.ownerId, 15, 'resource', 'stone')}
-                            className="rounded border border-slate-300/35 bg-white/10 py-1 font-mono text-[8px] font-semibold text-slate-200 hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+                            className="rounded border border-slate-300/35 bg-white/10 py-1 font-mono text-xs font-semibold text-slate-200 hover:bg-white/20 disabled:opacity-35 cursor-pointer"
                           >
                             15→{stoneQuote?.receiveAmount ?? 0}s
                           </button>
@@ -1302,7 +1305,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                     <button
                       type="button"
                       onClick={() => setConfirmRegenerate(true)}
-                      className="flex items-center gap-1 text-[9px] text-slate-300 hover:text-white cursor-pointer"
+                      className="flex items-center gap-1 text-xs text-slate-300 hover:text-white cursor-pointer"
                     >
                       <RefreshCw className="h-2.5 w-2.5" />
                       New Biome
@@ -1310,13 +1313,13 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                   </div>
                   {activePartner ? (
                     <>
-                      <div className="flex items-center justify-between text-[10px] text-slate-300">
+                      <div className="flex items-center justify-between text-xs text-slate-300">
                         <span className="truncate">
                           <strong className="text-white">{activePartner.realmName}</strong>
                         </span>
                         <span className="font-mono text-emerald-300 shrink-0">Trust {activePartner.trustScore ?? 55}</span>
                       </div>
-                      <div className="grid grid-cols-12 gap-1 items-center text-[10px]">
+                      <div className="grid grid-cols-12 gap-1 items-center text-xs">
                         <input
                           type="number"
                           min={4}
@@ -1350,7 +1353,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         </select>
                       </div>
                       <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <span className="text-[10px] text-amber-200 font-mono">
+                        <span className="text-xs text-amber-200 font-mono">
                           Get {barterQuote?.receiveAmount ?? 0} {wantRes}
                         </span>
                         <div className="flex gap-1">
@@ -1362,7 +1365,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                               activePartner.economy.resources[wantRes] < (barterQuote?.receiveAmount ?? 9999)
                             }
                             onClick={() => props.onBarter(activePartner.ownerId, giveRes, giveAmt, wantRes)}
-                            className="rounded bg-amber-500 px-2 py-0.5 text-[10px] font-semibold text-[#111520] hover:bg-amber-400 disabled:opacity-40 cursor-pointer"
+                            className="rounded bg-amber-500 px-2 py-0.5 text-xs font-semibold text-[#111520] hover:bg-amber-400 disabled:opacity-40 cursor-pointer"
                           >
                             Barter
                           </button>
@@ -1370,7 +1373,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                             type="button"
                             disabled={props.ownRealm.economy.resources[giveRes] < giveAmt}
                             onClick={() => props.onSendGift(activePartner.ownerId, giveRes, giveAmt)}
-                            className="rounded border border-emerald-400/35 px-2 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40 cursor-pointer"
+                            className="rounded border border-emerald-400/35 px-2 py-0.5 text-xs text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40 cursor-pointer"
                           >
                             Gift
                           </button>
@@ -1406,22 +1409,22 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                           <div className="flex items-center justify-between gap-1">
                             <div className="flex items-center gap-1 min-w-0">
                               <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: rm.bannerColor }} />
-                              <span className="text-[11px] font-semibold text-white truncate">{rm.realmName}</span>
+                              <span className="text-xs font-semibold text-white truncate">{rm.realmName}</span>
                             </div>
-                            <span className="text-[8px] uppercase tracking-wide text-slate-400 shrink-0">
+                            <span className="text-xs uppercase tracking-wide text-slate-400 shrink-0">
                               {isMine ? 'You' : rm.isAi ? 'AI' : rm.away ? 'Away' : 'P'}
                             </span>
                           </div>
-                          <div className="text-[9px] text-slate-400 mt-0.5 truncate">
+                          <div className="text-xs text-slate-400 mt-0.5 truncate">
                             {BIOME_PALETTES[rm.biome]?.label} · T{rm.castleTier}
                           </div>
                           {rmSpec && rmSpecMeta && (
-                            <div className="text-[9px] mt-0.5 font-mono truncate" style={{ color: rmSpecMeta.color }}>
+                            <div className="text-xs mt-0.5 font-mono truncate" style={{ color: rmSpecMeta.color }}>
                               ✦ {rmSpecMeta.label} ({Math.round(rmSpec.stock)})
                             </div>
                           )}
                           {rm.isAi && rm.aiSpecialty && rm.aiDemand && (
-                            <div className="text-[8px] text-emerald-300 mt-0.5 font-mono truncate">
+                            <div className="text-xs text-emerald-300 mt-0.5 font-mono truncate">
                               +{rm.aiSpecialty} · wants {rm.aiDemand}
                             </div>
                           )}
@@ -1432,7 +1435,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                             e.stopPropagation();
                             props.onVisitRealm(rm.ownerId);
                           }}
-                          className="flex w-full items-center justify-center gap-1 rounded bg-white/10 py-0.5 text-[10px] font-medium text-white hover:bg-white/20 cursor-pointer"
+                          className="flex w-full items-center justify-center gap-1 rounded bg-white/10 py-0.5 text-xs font-medium text-white hover:bg-white/20 cursor-pointer"
                         >
                           <Eye className="h-2.5 w-2.5" />
                           <span>{viewing ? 'Viewing' : 'Visit'}</span>
@@ -1458,7 +1461,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                       (+{Math.round((props.continent.globalBonusMult - 1) * 100)}% global output)
                     </span>
                   </div>
-                  <div className="font-mono text-[11px] text-slate-300 tabular-nums">
+                  <div className="font-mono text-xs text-slate-300 tabular-nums">
                     Trades {props.continent.totalTrades} · Pop {props.continent.totalPopulation} · Growth{' '}
                     {props.continent.growthScore}/{props.continent.nextEraScore}
                   </div>
@@ -1483,15 +1486,15 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                       >
                         <div>
                           <div className="flex items-center justify-between gap-1">
-                            <span className="text-[11px] font-semibold text-white truncate">{tech.name}</span>
+                            <span className="text-xs font-semibold text-white truncate">{tech.name}</span>
                             {unlocked ? (
                               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
                             ) : !enoughTrades ? (
                               <Lock className="h-3 w-3 text-slate-500 shrink-0" />
                             ) : null}
                           </div>
-                          <div className="text-[10px] text-amber-300 font-medium mt-0.5">{tech.effectLabel}</div>
-                          <div className="text-[9px] text-slate-400 font-mono mt-0.5">
+                          <div className="text-xs text-amber-300 font-medium mt-0.5">{tech.effectLabel}</div>
+                          <div className="text-xs text-slate-400 font-mono mt-0.5">
                             {formatCost(tech.cost)} · {tech.minTrades} trd
                           </div>
                         </div>
@@ -1500,7 +1503,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                             type="button"
                             disabled={!enoughTrades || !affordable}
                             onClick={() => props.onUnlockTech(tech.id)}
-                            className="w-full rounded bg-amber-500 py-1 text-[10px] font-semibold text-[#111520] hover:bg-amber-400 disabled:opacity-40 cursor-pointer"
+                            className="w-full rounded bg-amber-500 py-1 text-xs font-semibold text-[#111520] hover:bg-amber-400 disabled:opacity-40 cursor-pointer"
                           >
                             {!enoughTrades ? `Need ${tech.minTrades} trades` : 'Unlock'}
                           </button>
@@ -1515,7 +1518,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
             {/* 11 DAEMONS (incl. Sylva Tree Growth), DAY/NIGHT & WEATHER TAB */}
             {props.tab === 'daemons' && (
               <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                   <div className="flex items-center gap-1 flex-wrap">
                     <span className="font-semibold text-white flex items-center gap-1">
                       {atmosphere.phase === 'Night' ? (
@@ -1545,7 +1548,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         key={t.label}
                         type="button"
                         onClick={() => props.onJumpTime(t.h)}
-                        className="rounded border border-white/12 bg-white/6 px-1.5 py-0.5 text-[9px] text-white/80 hover:text-white hover:border-amber-300/50 cursor-pointer"
+                        className="rounded border border-white/12 bg-white/6 px-1.5 py-0.5 text-xs text-white/80 hover:text-white hover:border-amber-300/50 cursor-pointer"
                       >
                         {t.label}
                       </button>
@@ -1558,7 +1561,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         key={w}
                         type="button"
                         onClick={() => props.onWeatherChange(w)}
-                        className={`rounded px-1.5 py-0.5 text-[9px] capitalize cursor-pointer border ${
+                        className={`rounded px-1.5 py-0.5 text-xs capitalize cursor-pointer border ${
                           props.weatherOverride === w
                             ? 'border-sky-300/70 bg-sky-400/25 text-white font-semibold'
                             : 'border-white/10 bg-white/5 text-white/70 hover:text-white'
@@ -1568,10 +1571,29 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                       </button>
                     ))}
                   </div>
+                  <div className="flex items-center gap-1 flex-wrap" role="radiogroup" aria-label="Graphics">
+                    <span className="text-xs text-white/60 mr-0.5">Graphics</span>
+                    {(['battery', 'balanced', 'high'] as const).map((level) => (
+                      <button
+                        key={level}
+                        type="button"
+                        role="radio"
+                        aria-checked={props.graphics === level}
+                        onClick={() => props.onGraphicsChange(level)}
+                        className={`rounded px-1.5 py-0.5 text-xs cursor-pointer border ${
+                          props.graphics === level
+                            ? 'border-emerald-300/70 bg-emerald-400/25 text-white font-semibold'
+                            : 'border-white/10 bg-white/5 text-white/70 hover:text-white'
+                        }`}
+                      >
+                        {GRAPHICS_LABELS[level]}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {/* Live Tree Growth + Pollution micro bar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/12 bg-[#030A13]/42 px-2 py-1 text-[9px] font-mono tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/12 bg-[#030A13]/42 px-2 py-1 text-xs font-mono tabular-nums">
                   <span className="flex items-center gap-1 text-emerald-300">
                     <Trees className="h-3 w-3" />
                     Trees {props.treeGrowth?.matureTrees ?? 0} · New +{props.treeGrowth?.newGrowthSaplings ?? 0} ({props.treeGrowth?.regrowthProgress ?? 100}%) · Cleared {props.treeGrowth?.clearedNearBuilds ?? 0}
@@ -1596,7 +1618,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                   {daemons.map((dm) => (
                     <div
                       key={dm.id}
-                      className="rounded-md border border-white/12 bg-[#030A13]/45 px-1.5 py-1 text-[9px]"
+                      className="rounded-md border border-white/12 bg-[#030A13]/45 px-1.5 py-1 text-xs"
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="font-semibold text-white truncate">{dm.name}</span>
@@ -1605,8 +1627,8 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                           style={{ backgroundColor: dm.status === 'recovering' ? '#F43F5E' : dm.color }}
                         />
                       </div>
-                      <div className="text-[8px] text-white/50 truncate">{dm.domain}</div>
-                      <div className="font-mono text-[8px] text-cyan-100/90 truncate">{dm.metric}</div>
+                      <div className="text-xs text-white/50 truncate">{dm.domain}</div>
+                      <div className="font-mono text-xs text-cyan-100/90 truncate">{dm.metric}</div>
                     </div>
                   ))}
                 </div>
@@ -1667,7 +1689,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                 </div>
 
                 <div className="md:col-span-5 flex flex-col justify-center gap-1.5">
-                  <span className="text-[10px] font-medium text-slate-400">Quick Decrees</span>
+                  <span className="text-xs font-medium text-slate-400">Quick Decrees</span>
                   <div className="grid grid-cols-2 gap-1.5">
                     {AI_QUICK_COMMANDS.map((cmd) => (
                       <button
@@ -1675,7 +1697,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         type="button"
                         disabled={!props.isOwnRealm || props.aiBusy || aiCoolingDown}
                         onClick={() => props.onSendAiCommand(cmd)}
-                        className="rounded-md border border-white/10 bg-[#171C2A] px-2 py-1.5 text-left text-[10px] leading-tight text-slate-300 hover:border-amber-400/50 hover:text-white disabled:opacity-40 cursor-pointer"
+                        className="rounded-md border border-white/10 bg-[#171C2A] px-2 py-1.5 text-left text-xs leading-tight text-slate-300 hover:border-amber-400/50 hover:text-white disabled:opacity-40 cursor-pointer"
                       >
                         {cmd}
                       </button>

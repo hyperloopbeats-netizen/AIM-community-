@@ -58,3 +58,21 @@
 .studio-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.4);
 }
+
+/* Touch screens: give every button and tab a tap area of at least 44 x 44 px without changing the
+   layout. An invisible ::before grows the hit area around small buttons. */
+@media (pointer: coarse) {
+  button:not(.absolute):not(.fixed),
+  [role='tab']:not(.absolute):not(.fixed) {
+    position: relative;
+  }
+  button::before,
+  [role='tab']::before {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
+  }
+}
