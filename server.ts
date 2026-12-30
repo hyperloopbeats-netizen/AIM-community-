@@ -41,6 +41,7 @@ import {
   tickAiCommunity,
 } from './src/shared/realmGenerator.ts';
 import { runRealmOrchestrator } from './server/realmOrchestrator.ts';
+import { createRoomStoreFromEnv, type RoomStore, type StoredRoom } from './server/roomStore.ts';
 import {
   ensureCitizensSeeded,
   getCitizenFile,
@@ -88,12 +89,47 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function getOrCreateRoom(roomIdRaw: string): RoomState {
-  const roomId = (roomIdRaw || 'studio-1').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'studio-1';
-  let room = rooms.get(roomId);
-  if (room) return room;
+let roomStore: RoomStore;
+const loadingRooms = new Map<string, Promise<RoomState>>();
+const dirtyRooms = new Set<string>();
 
-  room = {
+function normalizeRoomId(roomIdRaw: string): string {
+  return (roomIdRaw || 'studio-1').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'studio-1';
+}
+
+function markRoomDirty(room: RoomState): void {
+  dirtyRooms.add(room.roomId);
+}
+
+function toStoredRoom(room: RoomState): StoredRoom {
+  return {
+    realms: Array.from(room.realms.values()),
+    continent: room.continent,
+    savedAt: Date.now(),
+  };
+}
+
+async function saveRoomNow(room: RoomState): Promise<void> {
+  dirtyRooms.delete(room.roomId);
+  try {
+    await roomStore.saveRoom(room.roomId, toStoredRoom(room));
+  } catch (err) {
+    dirtyRooms.add(room.roomId);
+    console.error(`[rooms] failed to save room ${room.roomId}:`, err);
+  }
+}
+
+async function saveDirtyRooms(): Promise<void> {
+  const ids = Array.from(dirtyRooms);
+  for (const id of ids) {
+    const room = rooms.get(id);
+    if (room) await saveRoomNow(room);
+    else dirtyRooms.delete(id);
+  }
+}
+
+async function loadRoom(roomId: string): Promise<RoomState> {
+  const room: RoomState = {
     roomId,
     players: new Map(),
     sockets: new Map(),
@@ -101,13 +137,37 @@ function getOrCreateRoom(roomIdRaw: string): RoomState {
     realmBusy: new Set(),
     continent: createInitialContinent(),
   };
-  // Populate 3 autonomous AI communities so every room begins with a living trading continent
-  for (const aiRealm of createAiCommunityRealms(roomId)) {
-    room.realms.set(aiRealm.ownerId, aiRealm);
+  let saved: StoredRoom | null = null;
+  try {
+    saved = await roomStore.loadRoom(roomId);
+  } catch (err) {
+    console.error(`[rooms] failed to load room ${roomId}, starting fresh:`, err);
+  }
+  if (saved && Array.isArray(saved.realms) && saved.realms.length > 0) {
+    for (const realm of saved.realms) room.realms.set(realm.ownerId, realm);
+    if (saved.continent) room.continent = saved.continent;
+  } else {
+    // Populate 3 autonomous AI communities so every new room begins with a living trading continent
+    for (const aiRealm of createAiCommunityRealms(roomId)) {
+      room.realms.set(aiRealm.ownerId, aiRealm);
+    }
   }
   recalculateContinent(room.continent, Array.from(room.realms.values()));
   rooms.set(roomId, room);
+  if (!saved) markRoomDirty(room);
   return room;
+}
+
+async function getOrCreateRoom(roomIdRaw: string): Promise<RoomState> {
+  const roomId = normalizeRoomId(roomIdRaw);
+  const existing = rooms.get(roomId);
+  if (existing) return existing;
+  let pending = loadingRooms.get(roomId);
+  if (!pending) {
+    pending = loadRoom(roomId).finally(() => loadingRooms.delete(roomId));
+    loadingRooms.set(roomId, pending);
+  }
+  return pending;
 }
 
 function sendJson(ws: WebSocket, msg: ServerToClientMessage): void {
@@ -843,6 +903,7 @@ function handleRealmMessage(
           const message = err instanceof Error ? err.message : 'Royal Orchestrator failed.';
           pushRealmLog(room, activeRealm, { sender: 'Royal Orchestrator', text: message, status: 'error' });
         } finally {
+          markRoomDirty(room);
           room.realmBusy.delete(activeRealm.ownerId);
           broadcast(room, {
             type: 'realm:busy' as unknown as ServerToClientMessage['type'],
@@ -856,6 +917,7 @@ function handleRealmMessage(
 }
 
 async function startServer(): Promise<void> {
+  roomStore = await createRoomStoreFromEnv();
   const app = express();
   app.use(express.json({ limit: '100kb' }));
 
@@ -903,7 +965,7 @@ async function startServer(): Promise<void> {
   const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
 
   wss.on('connection', (ws) => {
-    ws.on('message', (raw) => {
+    ws.on('message', async (raw) => {
       let msg: ClientToServerMessage;
       try {
         msg = JSON.parse(String(raw)) as ClientToServerMessage;
@@ -913,7 +975,8 @@ async function startServer(): Promise<void> {
 
       if (msg.type === 'room:join') {
         const roomId = String(msg.payload?.roomId || 'studio-1');
-        const room = getOrCreateRoom(roomId);
+        const room = await getOrCreateRoom(roomId);
+        if (ws.readyState !== WebSocket.OPEN) return;
         const playerId = String(msg.payload?.playerId || makeId('p'));
         const name = String(msg.payload?.name || 'Builder').replace(/[<>]/g, '').slice(0, 20) || 'Builder';
         const color =
@@ -961,6 +1024,7 @@ async function startServer(): Promise<void> {
           playerId
         );
         broadcastContinent(room);
+        markRoomDirty(room);
         return;
       }
 
@@ -975,6 +1039,7 @@ async function startServer(): Promise<void> {
       const rawType = String((msg as unknown as { type: string }).type);
       if (!rawType.startsWith('realm:')) return;
       handleRealmMessage(room, player, rawType, msg.payload || {});
+      markRoomDirty(room);
     });
 
     ws.on('close', () => {
@@ -1136,6 +1201,7 @@ async function startServer(): Promise<void> {
         if (realm.economy.history.length > 36) realm.economy.history.shift();
       }
       recalculateContinent(room.continent, Array.from(room.realms.values()));
+      markRoomDirty(room);
       broadcast(room, {
         type: 'realm:all_updated' as unknown as ServerToClientMessage['type'],
         payload: {
@@ -1145,6 +1211,23 @@ async function startServer(): Promise<void> {
       });
     }
   }, 2000);
+
+  // Save changed cities every 10 seconds, and everything on shutdown
+  setInterval(() => {
+    void saveDirtyRooms();
+  }, 10_000);
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[rooms] ${signal} received, saving ${rooms.size} room(s)...`);
+    for (const room of rooms.values()) markRoomDirty(room);
+    await saveDirtyRooms();
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
