@@ -923,6 +923,10 @@ export interface PlayerRealm {
   log: RealmLogEntry[];
   createdAt: number;
   lastTickAt: number;
+  /** Last time the owner was connected (human cities only). */
+  ownerLastSeenAt?: number;
+  /** True while the owner has been offline long enough that the city is paused. */
+  away?: boolean;
 }
 
 export interface BiomePalette {

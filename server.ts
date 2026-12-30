@@ -83,6 +83,8 @@ interface RoomState {
   continent: ContinentalState;
   /** playerId -> secret token. Saved with the room, never sent to anyone but its owner. */
   tokens: Map<string, string>;
+  /** When the last player left, or null while someone is connected. */
+  emptySince: number | null;
 }
 
 const rooms = new Map<string, RoomState>();
@@ -91,6 +93,14 @@ const socketMeta = new WeakMap<WebSocket, { roomId: string; playerId: string }>(
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
+
+const MAX_ROOMS = Math.max(1, Number(process.env.MAX_ROOMS) || 50);
+/** An empty room is saved and dropped from memory after this long. */
+const ROOM_IDLE_UNLOAD_MS = (Number(process.env.ROOM_IDLE_UNLOAD_SECONDS) || 600) * 1000;
+/** A human city stops ticking once its owner has been away this long. */
+const OWNER_AWAY_MS = 24 * 60 * 60 * 1000;
+
+class RoomLimitError extends Error {}
 
 let roomStore: RoomStore;
 const loadingRooms = new Map<string, Promise<RoomState>>();
@@ -141,6 +151,7 @@ async function loadRoom(roomId: string): Promise<RoomState> {
     realmBusy: new Set(),
     continent: createInitialContinent(),
     tokens: new Map(),
+    emptySince: Date.now(),
   };
   let saved: StoredRoom | null = null;
   try {
@@ -172,6 +183,9 @@ async function getOrCreateRoom(roomIdRaw: string): Promise<RoomState> {
   if (existing) return existing;
   let pending = loadingRooms.get(roomId);
   if (!pending) {
+    if (rooms.size + loadingRooms.size >= MAX_ROOMS) {
+      throw new RoomLimitError('The server is full right now. Please try again later.');
+    }
     pending = loadRoom(roomId).finally(() => loadingRooms.delete(roomId));
     loadingRooms.set(roomId, pending);
   }
@@ -999,7 +1013,16 @@ async function startServer(): Promise<void> {
 
       if (msg.type === 'room:join') {
         const roomId = String(msg.payload?.roomId || 'studio-1');
-        const room = await getOrCreateRoom(roomId);
+        let room: RoomState;
+        try {
+          room = await getOrCreateRoom(roomId);
+        } catch (err) {
+          const message = err instanceof RoomLimitError ? err.message : 'Could not open this city right now.';
+          if (!(err instanceof RoomLimitError)) console.error('[rooms] join failed:', err);
+          sendJson(ws, { type: 'error', payload: { code: 'room_unavailable', message } });
+          ws.close();
+          return;
+        }
         if (ws.readyState !== WebSocket.OPEN) return;
         const requestedId = String(msg.payload?.playerId || '');
         const playerId = PLAYER_ID_PATTERN.test(requestedId) ? requestedId : makeId('p');
@@ -1039,6 +1062,7 @@ async function startServer(): Promise<void> {
 
         room.players.set(playerId, player);
         room.sockets.set(playerId, ws);
+        room.emptySince = null;
         socketMeta.set(ws, { roomId: room.roomId, playerId });
 
         // Ensure every joining player gets their own unique 3D castle realm
@@ -1050,6 +1074,8 @@ async function startServer(): Promise<void> {
           realm.ownerName = player.name;
           realm.bannerColor = player.color;
         }
+        realm.ownerLastSeenAt = Date.now();
+        realm.away = false;
 
         if (issuedToken) {
           sendJson(ws, {
@@ -1098,6 +1124,10 @@ async function startServer(): Promise<void> {
       if (room.sockets.get(meta.playerId) === ws) {
         room.sockets.delete(meta.playerId);
         room.players.delete(meta.playerId);
+        const realm = room.realms.get(meta.playerId);
+        if (realm) realm.ownerLastSeenAt = Date.now();
+        if (room.sockets.size === 0) room.emptySince = Date.now();
+        markRoomDirty(room);
       }
     });
   });
@@ -1107,21 +1137,29 @@ async function startServer(): Promise<void> {
     const now = Date.now();
     for (const room of rooms.values()) {
       if (room.players.size === 0) continue;
+
+      // Rolling citizen positive comms ratio from the citizen rank store, computed once per tick
+      const globalRanks = listGlobalRankArray();
+      let posSum = 0;
+      let totChats = 0;
+      for (const cr of globalRanks) {
+        posSum += cr.positiveCount;
+        totChats += cr.positiveCount + cr.neutralCount + cr.negativeCount;
+      }
+      const positiveCommsPct = totChats > 0 ? Math.round((posSum / totChats) * 100) : 68;
+
       for (const realm of room.realms.values()) {
+        // Pause human cities whose owner has been offline for a long time
+        if (!realm.isAi && !room.sockets.has(realm.ownerId)) {
+          const lastSeen = realm.ownerLastSeenAt ?? realm.lastTickAt ?? 0;
+          const away = now - lastSeen > OWNER_AWAY_MS;
+          realm.away = away;
+          if (away) continue;
+        }
         // Gentle dynamic market demand wave per realm
         const wave = Math.sin(now * 0.00018 + realm.seed * 0.01) * 0.22;
         realm.economy.marketIndex = Number((1.0 + wave + Math.min(0.18, realm.buildings.length * 0.015)).toFixed(2));
         computeRealmMetrics(realm, room.continent);
-
-        // Compute rolling citizen positive comms ratio from global rank JSON store
-        const globalRanks = listGlobalRankArray();
-        let posSum = 0;
-        let totChats = 0;
-        for (const cr of globalRanks) {
-          posSum += cr.positiveCount;
-          totChats += cr.positiveCount + cr.neutralCount + cr.negativeCount;
-        }
-        const positiveCommsPct = totChats > 0 ? Math.round((posSum / totChats) * 100) : 68;
 
         // Initialize & tick Stagnation Pressure AI + Noise/Damage/Anger Pollution + Neighborhood Vibe for human realms
         if (!realm.isAi) {
@@ -1264,6 +1302,21 @@ async function startServer(): Promise<void> {
   setInterval(() => {
     void saveDirtyRooms();
   }, 10_000);
+
+  // Save and unload rooms nobody has been in for a while; they reload on the next join
+  setInterval(() => {
+    const now = Date.now();
+    for (const room of Array.from(rooms.values())) {
+      if (room.sockets.size > 0 || room.realmBusy.size > 0) continue;
+      if (room.emptySince === null || now - room.emptySince < ROOM_IDLE_UNLOAD_MS) continue;
+      void (async () => {
+        await saveRoomNow(room);
+        if (room.sockets.size === 0 && !dirtyRooms.has(room.roomId) && rooms.get(room.roomId) === room) {
+          rooms.delete(room.roomId);
+        }
+      })();
+    }
+  }, Math.min(60_000, ROOM_IDLE_UNLOAD_MS));
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {

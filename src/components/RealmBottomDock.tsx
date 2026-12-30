@@ -1336,7 +1336,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                               <span className="text-[11px] font-semibold text-white truncate">{rm.realmName}</span>
                             </div>
                             <span className="text-[8px] uppercase tracking-wide text-slate-400 shrink-0">
-                              {isMine ? 'You' : rm.isAi ? 'AI' : 'P'}
+                              {isMine ? 'You' : rm.isAi ? 'AI' : rm.away ? 'Away' : 'P'}
                             </span>
                           </div>
                           <div className="text-[9px] text-slate-400 mt-0.5 truncate">
