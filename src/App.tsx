@@ -144,6 +144,8 @@ export default function App() {
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('overview');
   const [cameraTrigger, setCameraTrigger] = useState(0);
   const [realmAiBusy, setRealmAiBusy] = useState<Record<string, boolean>>({});
+  // When our own AI cooldown ends (ms timestamp), as told by the server
+  const [aiCooldownUntil, setAiCooldownUntil] = useState(0);
   const [placementGrid, setPlacementGrid] = useState<'grid' | 'free'>('grid');
   const [showInteriors, setShowInteriors] = useState(false);
   const [inspectBuildingId, setInspectBuildingId] = useState<string | null>(null);
@@ -337,6 +339,9 @@ export default function App() {
         if (msgType === 'realm:busy') {
           const oid = String(pl.ownerId || '');
           setRealmAiBusy((prev) => ({ ...prev, [oid]: Boolean(pl.busy) }));
+          if (oid === tenantProfile.id && typeof pl.cooldownSeconds === 'number') {
+            setAiCooldownUntil(Date.now() + pl.cooldownSeconds * 1000);
+          }
           return;
         }
         if (msgType === 'error') {
@@ -945,6 +950,7 @@ export default function App() {
               showToast('Unlocked city tech!');
             }}
             onSendAiCommand={(text) => sendRealmWs('realm:chat', { text })}
+            aiCooldownUntil={aiCooldownUntil}
             aiBusy={Boolean(realmAiBusy[activeRealm.ownerId])}
             onVisitRealm={(ownerId) => {
               setViewingRealmId(ownerId);

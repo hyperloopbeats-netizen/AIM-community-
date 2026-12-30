@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -131,6 +131,8 @@ interface RealmBottomDockProps {
   onUnlockTech: (techId: string) => void;
   onSendAiCommand: (text: string) => void;
   aiBusy: boolean;
+  /** When the player's AI cooldown ends (ms timestamp). */
+  aiCooldownUntil?: number;
   onVisitRealm: (ownerId: string) => void;
   onRegenerateRealm: () => void;
   cameraPreset: CameraPreset;
@@ -203,9 +205,25 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
     ? props.realm.buildings.find((b) => b.id === props.selectedBuildingId) ?? null
     : null;
 
+  // Tick once a second while an AI cooldown is running so the countdown updates
+  const [aiNow, setAiNow] = useState(() => Date.now());
+  const cooldownUntil = props.aiCooldownUntil ?? 0;
+  useEffect(() => {
+    if (cooldownUntil <= Date.now()) return;
+    const id = window.setInterval(() => {
+      const t = Date.now();
+      setAiNow(t);
+      if (t >= cooldownUntil) window.clearInterval(id);
+    }, 1000);
+    setAiNow(Date.now());
+    return () => window.clearInterval(id);
+  }, [cooldownUntil]);
+  const aiCooldownLeft = Math.max(0, Math.ceil((cooldownUntil - aiNow) / 1000));
+  const aiCoolingDown = aiCooldownLeft > 0 && !props.aiBusy;
+
   const submitAi = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!aiDraft.trim()) return;
+    if (!aiDraft.trim() || aiCoolingDown) return;
     props.onSendAiCommand(aiDraft.trim());
     setAiDraft('');
   };
@@ -1583,11 +1601,12 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                     />
                     <button
                       type="submit"
-                      disabled={!props.isOwnRealm || props.aiBusy || !aiDraft.trim()}
+                      disabled={!props.isOwnRealm || props.aiBusy || aiCoolingDown || !aiDraft.trim()}
+                      title={aiCoolingDown ? `The council can take another command in ${aiCooldownLeft} s` : undefined}
                       className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-[#111520] hover:bg-amber-400 disabled:opacity-40 cursor-pointer shrink-0"
                     >
                       {props.aiBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                      <span>Send</span>
+                      <span>{aiCoolingDown ? `${aiCooldownLeft}s` : 'Send'}</span>
                     </button>
                   </form>
                 </div>
@@ -1599,7 +1618,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                       <button
                         key={cmd}
                         type="button"
-                        disabled={!props.isOwnRealm || props.aiBusy}
+                        disabled={!props.isOwnRealm || props.aiBusy || aiCoolingDown}
                         onClick={() => props.onSendAiCommand(cmd)}
                         className="rounded-md border border-white/10 bg-[#171C2A] px-2 py-1.5 text-left text-[10px] leading-tight text-slate-300 hover:border-amber-400/50 hover:text-white disabled:opacity-40 cursor-pointer"
                       >

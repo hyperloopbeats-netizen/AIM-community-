@@ -42,6 +42,7 @@ import {
   tickAiCommunity,
 } from './src/shared/realmGenerator.ts';
 import { runRealmOrchestrator } from './server/realmOrchestrator.ts';
+import { AiBudget, aiBudgetOptionsFromEnv, describeRefusal } from './server/aiBudget.ts';
 import { createRoomStoreFromEnv, type RoomStore, type StoredRoom } from './server/roomStore.ts';
 import {
   listRanks,
@@ -109,6 +110,7 @@ const OWNER_AWAY_MS = 24 * 60 * 60 * 1000;
 class RoomLimitError extends Error {}
 
 let roomStore: RoomStore;
+let aiBudget: AiBudget;
 const loadingRooms = new Map<string, Promise<RoomState>>();
 const dirtyRooms = new Set<string>();
 
@@ -904,14 +906,35 @@ function handleRealmMessage(
         pushRealmLog(room, realm, { sender: 'Creative Director', role: 'director', text: 'Your royal council is still executing the previous decree.', status: 'info' });
         return;
       }
+      const decision = aiBudget.check(player.id);
+      if (!decision.ok) {
+        pushRealmLog(room, realm, { sender: 'Creative Director', role: 'director', text: describeRefusal(decision), status: 'info' });
+        const ownerSocket = room.sockets.get(player.id);
+        if (ownerSocket) {
+          sendJson(ownerSocket, {
+            type: 'realm:busy' as unknown as ServerToClientMessage['type'],
+            payload: {
+              ownerId: realm.ownerId,
+              busy: false,
+              cooldownSeconds: decision.waitSeconds,
+              limitReason: decision.reason,
+            },
+          });
+        }
+        return;
+      }
+      aiBudget.record(player.id);
       room.realmBusy.add(realm.ownerId);
       broadcast(room, {
         type: 'realm:busy' as unknown as ServerToClientMessage['type'],
-        payload: { ownerId: realm.ownerId, busy: true },
+        payload: { ownerId: realm.ownerId, busy: true, cooldownSeconds: aiBudget.cooldownSeconds(player.id) },
       });
 
       const activeRealm = realm;
+      const requestedBy = player.id;
+      const startedAt = Date.now();
       void (async () => {
+        let outcome = 'ok';
         try {
           const plan = await runRealmOrchestrator(activeRealm, text, room.continent);
           if (plan.newRealmName) activeRealm.realmName = plan.newRealmName;
@@ -993,14 +1016,19 @@ function handleRealmMessage(
           pushRealmLog(room, activeRealm, { sender: 'Logistics Steward', role: 'engineer', text: plan.stewardNote, status: 'ok' });
           pushRealmLog(room, activeRealm, { sender: 'Defense & QA Lead', role: 'qa', text: plan.qaNote, status: 'ok' });
         } catch (err) {
+          outcome = 'failed';
           const message = err instanceof Error ? err.message : 'Royal Orchestrator failed.';
           pushRealmLog(room, activeRealm, { sender: 'Royal Orchestrator', text: message, status: 'error' });
         } finally {
+          const usage = aiBudget.usageToday();
+          console.log(
+            `[ai] gemini call player=${requestedBy} room=${room.roomId} ms=${Date.now() - startedAt} ${outcome} (server total today ${usage.global})`
+          );
           markRoomDirty(room);
           room.realmBusy.delete(activeRealm.ownerId);
           broadcast(room, {
             type: 'realm:busy' as unknown as ServerToClientMessage['type'],
-            payload: { ownerId: activeRealm.ownerId, busy: false },
+            payload: { ownerId: activeRealm.ownerId, busy: false, cooldownSeconds: aiBudget.cooldownSeconds(requestedBy) },
           });
         }
       })();
@@ -1011,6 +1039,8 @@ function handleRealmMessage(
 
 async function startServer(): Promise<void> {
   roomStore = await createRoomStoreFromEnv();
+  aiBudget = new AiBudget(aiBudgetOptionsFromEnv(), roomStore);
+  await aiBudget.load();
   const app = express();
   app.use(express.json({ limit: '100kb' }));
 
@@ -1332,6 +1362,7 @@ async function startServer(): Promise<void> {
     console.log(`[rooms] ${signal} received, saving ${rooms.size} room(s)...`);
     for (const room of rooms.values()) markRoomDirty(room);
     await saveDirtyRooms();
+    await aiBudget.flush();
     process.exit(0);
   };
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
