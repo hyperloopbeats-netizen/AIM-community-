@@ -23,7 +23,7 @@ import {
   BarChart3,
   Sparkles,
 } from 'lucide-react';
-import { PRESET_COLORS } from './shared/starterLevel.ts';
+import { PRESET_COLORS } from './shared/colors.ts';
 import type { ServerToClientMessage } from './shared/types.ts';
 import { TitleScreen } from './components/TitleScreen.tsx';
 import { RealmViewport, type AtmosphereSummary, type CameraPreset } from './components/RealmViewport.tsx';
@@ -54,10 +54,30 @@ import type {
   WeatherKind,
 } from './shared/realmTypes.ts';
 import { studioAudio } from './lib/audio.ts';
+import { mergeRealmTick } from './lib/mergeRealmTick.ts';
+import { loadGraphicsLevel, saveGraphicsLevel, type GraphicsLevel } from './lib/graphics.ts';
+import { getLiveStat, liveStatSetters, subscribeLiveStat, useLiveStat } from './lib/liveStats.ts';
+
+const PROFILE_KEY = 'aim_tenant_profile';
+
+/** Moves profiles saved under the old Forgebound keys to the AIM keys, once. */
+function migrateLegacyProfileKeys(): void {
+  try {
+    if (localStorage.getItem(PROFILE_KEY)) return;
+    const old = localStorage.getItem('forgebound_tenant_profile');
+    if (old) {
+      localStorage.setItem(PROFILE_KEY, old);
+      localStorage.removeItem('forgebound_tenant_profile');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function getStoredTenantProfile(): TenantProfile {
+  migrateLegacyProfileKeys();
   try {
-    const raw = localStorage.getItem('forgebound_tenant_profile');
+    const raw = localStorage.getItem(PROFILE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<TenantProfile>;
       if (parsed && parsed.id && parsed.name) {
@@ -89,9 +109,47 @@ function getStoredTenantProfile(): TenantProfile {
   return { id, name: 'Alex', unitCode: 'MY-01', color, householdVoids: 1 };
 }
 
+// Secret token the server issues on a player's first join. It proves this device owns the city.
+function playerTokenKey(roomId: string): string {
+  return `aim_player_token:${roomId}`;
+}
+
+function getStoredPlayerToken(roomId: string): string | undefined {
+  try {
+    return localStorage.getItem(playerTokenKey(roomId)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function storePlayerToken(roomId: string, token: string): void {
+  try {
+    localStorage.setItem(playerTokenKey(roomId), token);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function getRoomFromUrl(): string {
   const params = new URLSearchParams(window.location.search);
   return (params.get('room') || 'city-1').replace(/[^a-zA-Z0-9_-]/g, '') || 'city-1';
+}
+
+/** Time and weather chip; re-renders on its own as the 3D view's clock moves. */
+function LiveClockChip() {
+  const atmosphere = useLiveStat('atmosphere');
+  return (
+    <>
+      {atmosphere.weather === 'rain' ? (
+        <CloudRain className="h-2.5 w-2.5 text-sky-300" />
+      ) : atmosphere.phase === 'Night' ? (
+        <Moon className="h-2.5 w-2.5 text-sky-300" />
+      ) : (
+        <Sun className="h-2.5 w-2.5 text-amber-300" />
+      )}
+      <span className="font-mono">{formatTimeOfDay(atmosphere.timeOfDay)}</span>
+    </>
+  );
 }
 
 export default function App() {
@@ -123,26 +181,27 @@ export default function App() {
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('overview');
   const [cameraTrigger, setCameraTrigger] = useState(0);
   const [realmAiBusy, setRealmAiBusy] = useState<Record<string, boolean>>({});
+  // When our own AI cooldown ends (ms timestamp), as told by the server
+  const [aiCooldownUntil, setAiCooldownUntil] = useState(0);
+  // When the last "New Biome" can no longer be undone (ms timestamp), or 0
+  const [regenUndoUntil, setRegenUndoUntil] = useState(0);
+  useEffect(() => {
+    if (regenUndoUntil <= 0) return;
+    const t = window.setTimeout(() => setRegenUndoUntil(0), Math.max(0, regenUndoUntil - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [regenUndoUntil]);
   const [placementGrid, setPlacementGrid] = useState<'grid' | 'free'>('grid');
   const [showInteriors, setShowInteriors] = useState(false);
   const [inspectBuildingId, setInspectBuildingId] = useState<string | null>(null);
   const [followVillagerId, setFollowVillagerId] = useState<string | null>(null);
-  const [villagerRoster, setVillagerRoster] = useState<VillagerRosterItem[]>([]);
-  const [childVoids, setChildVoids] = useState<ChildVoidRosterItem[]>([]);
-  const [sanctuaries, setSanctuaries] = useState<HabitatSanctuary[]>([]);
-  const [daemons, setDaemons] = useState<DaemonSnapshot[]>([]);
-  const [atmosphere, setAtmosphere] = useState<AtmosphereSummary>({
-    timeOfDay: 10.25,
-    dayCount: 1,
-    phase: 'Morning',
-    weather: 'clear',
-  });
   const [clockPaused, setClockPaused] = useState(false);
   const [timeJump, setTimeJump] = useState<{ hour: number; nonce: number } | null>(null);
   const [weatherOverride, setWeatherOverride] = useState<WeatherKind | 'auto'>('auto');
+  const [graphics, setGraphics] = useState<GraphicsLevel>(() => loadGraphicsLevel());
   const [citizenRanks, setCitizenRanks] = useState<CitizenRankEntry[]>([]);
   const [inspectedCitizen, setInspectedCitizen] = useState<CitizenFileRecord | null>(null);
-  const [treeGrowth, setTreeGrowth] = useState<TreeGrowthMetrics | null>(null);
+  // Stats from the 3D view live in a small store (src/lib/liveStats.ts) so they don't re-render the whole app
+  const treeGrowth = useLiveStat('treeGrowth');
   const seededRef = useRef(false);
   const seenDisturbanceIdsRef = useRef<Set<string>>(new Set());
   const realmFxQueueRef = useRef<Array<{ x: number; z: number; color: string }>>([]);
@@ -162,72 +221,72 @@ export default function App() {
     }
   }, []);
 
-  // Load initial global citizen ranks JSON once joined
-  useEffect(() => {
-    if (!joined) return;
-    fetch('/api/citizens')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { ranks?: CitizenRankEntry[] } | null) => {
-        if (Array.isArray(data?.ranks)) setCitizenRanks(data.ranks);
-      })
-      .catch(() => undefined);
-  }, [joined]);
+  // The 3D view only simulates citizens of the city being viewed; report them only for our own city
+  const viewingOwnRealmRef = useRef(true);
+  viewingOwnRealmRef.current = viewingRealmId === tenantProfile.id;
+  const viewingRealmIdRef = useRef(viewingRealmId);
+  viewingRealmIdRef.current = viewingRealmId;
 
-  // Seed individual JSON files once initial villagers appear
+  // Tell the server which city we're looking at, so it sends that one in full
   useEffect(() => {
-    if (!joined || seededRef.current || villagerRoster.length === 0) return;
-    seededRef.current = true;
-    fetch('/api/citizens/seed', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        citizens: villagerRoster.map((v) => ({
+    if (!joined || !connected) return;
+    sendRealmWs('realm:view', { ownerId: viewingRealmId });
+  }, [joined, connected, viewingRealmId, sendRealmWs]);
+
+  // Register this city's initial citizens with the server once they appear
+  useEffect(() => {
+    if (!joined || !connected) return;
+    const trySeed = () => {
+      const villagerRoster = getLiveStat('villagerRoster');
+      if (seededRef.current || villagerRoster.length === 0 || !viewingOwnRealmRef.current) return;
+      seededRef.current = true;
+      sendRealmWs('realm:citizen_events', {
+        seed: villagerRoster.map((v) => ({
           id: v.id,
           name: v.name,
           role: v.role,
           unitCode: v.unitCode || 'A1',
         })),
-      }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { ranks?: CitizenRankEntry[] } | null) => {
-        if (Array.isArray(data?.ranks)) setCitizenRanks(data.ranks);
-      })
-      .catch(() => undefined);
-  }, [joined, villagerRoster]);
+      });
+    };
+    trySeed();
+    return subscribeLiveStat('villagerRoster', trySeed);
+  }, [joined, connected, sendRealmWs]);
 
-  const handleCommEvents = useCallback((events: CitizenCommEvent[]) => {
-    if (events.length === 0) return;
-    fetch('/api/citizens/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ events }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { ranks?: CitizenRankEntry[] } | null) => {
-        if (Array.isArray(data?.ranks)) setCitizenRanks(data.ranks);
-      })
-      .catch(() => undefined);
-  }, []);
+  // Citizen conversations arrive about every 1.2 s; the server accepts one batch per second
+  const pendingCommEventsRef = useRef<CitizenCommEvent[]>([]);
+  const lastCommSendRef = useRef(0);
+  const handleCommEvents = useCallback(
+    (events: CitizenCommEvent[]) => {
+      if (events.length === 0 || !viewingOwnRealmRef.current) return;
+      pendingCommEventsRef.current.push(...events);
+      const now = Date.now();
+      if (now - lastCommSendRef.current < 1100) return;
+      lastCommSendRef.current = now;
+      const batch = pendingCommEventsRef.current.splice(0, 40);
+      pendingCommEventsRef.current = [];
+      sendRealmWs('realm:citizen_events', { events: batch });
+    },
+    [sendRealmWs]
+  );
 
-  const handleInspectCitizenFile = useCallback((citizenId: string | null) => {
-    if (!citizenId) {
-      setInspectedCitizen(null);
-      return;
-    }
-    fetch(`/api/citizens/${encodeURIComponent(citizenId)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((rec: CitizenFileRecord | null) => {
-        if (rec) setInspectedCitizen(rec);
-      })
-      .catch(() => undefined);
-  }, []);
+  const handleInspectCitizenFile = useCallback(
+    (citizenId: string | null) => {
+      if (!citizenId) {
+        setInspectedCitizen(null);
+        return;
+      }
+      sendRealmWs('realm:citizen_file', { citizenId });
+    },
+    [sendRealmWs]
+  );
 
   // WebSocket lifecycle with auto-reconnect (city sync only)
   useEffect(() => {
     if (!joined) return;
     let disposed = false;
     let reconnectTimer = 0;
+    let refused = false;
 
     const connect = () => {
       if (disposed) return;
@@ -245,6 +304,7 @@ export default function App() {
               playerId: tenantProfile.id,
               name: tenantProfile.name,
               color: tenantProfile.color,
+              token: getStoredPlayerToken(roomId),
             },
           })
         );
@@ -258,9 +318,32 @@ export default function App() {
           return;
         }
 
-        const pl = msg.payload;
+        const pl = msg.payload as Record<string, unknown>;
         const msgType = String(msg.type);
 
+        if (msgType === 'auth:token') {
+          if (typeof pl.token === 'string' && pl.playerId === tenantProfile.id) {
+            storePlayerToken(String(pl.roomId || roomId), pl.token);
+          }
+          return;
+        }
+        if (msgType === 'realm:regenerated') {
+          if (pl.ownerId === tenantProfile.id) {
+            const seconds = typeof pl.undoSeconds === 'number' ? pl.undoSeconds : 0;
+            setRegenUndoUntil(seconds > 0 ? Date.now() + seconds * 1000 : 0);
+          }
+          return;
+        }
+        if (msgType === 'realm:citizen_ranks') {
+          if (pl.ownerId === tenantProfile.id && Array.isArray(pl.ranks)) {
+            setCitizenRanks(pl.ranks as CitizenRankEntry[]);
+          }
+          return;
+        }
+        if (msgType === 'realm:citizen_file') {
+          if (pl.record) setInspectedCitizen(pl.record as CitizenFileRecord);
+          return;
+        }
         if (msgType === 'realm:init') {
           const list = pl.realms as PlayerRealm[];
           if (Array.isArray(list) && list.length > 0) {
@@ -281,9 +364,12 @@ export default function App() {
           }
           return;
         }
-        if (msgType === 'realm:all_updated') {
-          const list = pl.realms as PlayerRealm[];
-          if (Array.isArray(list) && list.length > 0) setRealms(list);
+        if (msgType === 'realm:tick') {
+          const own = pl.own as PlayerRealm | null;
+          const viewed = pl.viewed as PlayerRealm | null;
+          const summaries = Array.isArray(pl.summaries) ? (pl.summaries as PlayerRealm[]) : [];
+          const order = Array.isArray(pl.order) ? (pl.order as string[]) : null;
+          setRealms((prev) => mergeRealmTick(prev, own, viewed, summaries, order, viewingRealmIdRef.current, tenantProfile.id));
           if (pl.continent) setContinent(pl.continent as ContinentalState);
           return;
         }
@@ -312,16 +398,20 @@ export default function App() {
         if (msgType === 'realm:busy') {
           const oid = String(pl.ownerId || '');
           setRealmAiBusy((prev) => ({ ...prev, [oid]: Boolean(pl.busy) }));
+          if (oid === tenantProfile.id && typeof pl.cooldownSeconds === 'number') {
+            setAiCooldownUntil(Date.now() + pl.cooldownSeconds * 1000);
+          }
           return;
         }
         if (msgType === 'error') {
+          if (pl.code === 'auth_refused') refused = true;
           showToast(String(pl.message || 'District sync error'));
         }
       };
 
       ws.onclose = () => {
         setConnected(false);
-        if (!disposed) {
+        if (!disposed && !refused) {
           reconnectTimer = window.setTimeout(connect, 1800);
         }
       };
@@ -383,11 +473,8 @@ export default function App() {
     setTenantProfile(nextProfile);
     setRoomId(opts.roomId);
     try {
-      localStorage.setItem('forgebound_tenant_profile', JSON.stringify(nextProfile));
-      localStorage.setItem(
-        'forgebound_profile',
-        JSON.stringify({ id: nextProfile.id, name: nextProfile.name, color: nextProfile.color })
-      );
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(nextProfile));
+      localStorage.removeItem('forgebound_profile');
     } catch {
       // ignore
     }
@@ -413,7 +500,7 @@ export default function App() {
 
   const handleFocusMyUnit = () => {
     setAutoOrbit(false);
-    const myTenant = villagerRoster.find((v) => v.isPlayerTenant);
+    const myTenant = getLiveStat('villagerRoster').find((v) => v.isPlayerTenant);
     if (myTenant) {
       setInspectBuildingId(null);
       setFollowVillagerId(myTenant.id);
@@ -496,8 +583,11 @@ export default function App() {
     );
   }
 
-  const activeRealm = realms.find((r) => r.ownerId === viewingRealmId) ?? realms[0];
-  const ownRealm = realms.find((r) => r.ownerId === tenantProfile.id) ?? activeRealm;
+  // Another city arrives as a short summary first; show our own until its full copy is here
+  const ownRealmFull = realms.find((r) => r.ownerId === tenantProfile.id && !r.isSummary);
+  const viewedRealm = realms.find((r) => r.ownerId === viewingRealmId && !r.isSummary);
+  const activeRealm = viewedRealm ?? ownRealmFull ?? realms.find((r) => !r.isSummary) ?? realms[0];
+  const ownRealm = ownRealmFull ?? activeRealm;
   const isOwnRealm = activeRealm?.ownerId === tenantProfile.id;
   const livePollution =
     activeRealm?.economy.pollution ??
@@ -515,20 +605,20 @@ export default function App() {
   const negDistCount = nbState?.activeDisturbances.filter((d) => !d.positive).length ?? 0;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#061220] text-slate-100 select-none">
+    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#061220] text-slate-100 select-none">
       {/* Ultra-minimal translucent coastal bar — zero clutter over the view */}
       <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#06101B]/38 px-2.5 sm:px-3">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-display text-xs sm:text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0">
             AIM Community
           </span>
-          <span className="hidden sm:inline text-[9px] font-medium text-cyan-200/70 whitespace-nowrap shrink-0">
+          <span className="hidden sm:inline text-xs font-medium text-cyan-200/70 whitespace-nowrap shrink-0">
             a coastal getaway
           </span>
           <button
             type="button"
             onClick={handleCopyInvite}
-            className="hidden md:flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[9px] text-white/65 hover:text-cyan-200 cursor-pointer whitespace-nowrap"
+            className="hidden md:flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-xs text-white/65 hover:text-cyan-200 cursor-pointer whitespace-nowrap"
             title="Copy coastal island invite link"
           >
             <span className="font-mono">{roomId}</span>
@@ -546,7 +636,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setHudOpen((v) => !v)}
-            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
               hudOpen
                 ? 'border-cyan-300/50 bg-cyan-400/22 text-cyan-100'
                 : 'border-white/14 bg-white/[0.05] text-white/80 hover:bg-white/12'
@@ -562,7 +652,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setAutoOrbit((v) => !v)}
-            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
               autoOrbit
                 ? 'border-emerald-300/40 bg-emerald-400/18 text-emerald-200'
                 : 'border-white/14 bg-white/[0.05] text-white/75 hover:bg-white/12'
@@ -575,7 +665,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleFocusMyUnit}
-            className="flex items-center gap-1 rounded-md border border-cyan-300/35 bg-cyan-400/16 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-400/28 cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1 rounded-md border border-cyan-300/35 bg-cyan-400/16 px-2 py-0.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-400/28 cursor-pointer whitespace-nowrap"
             title="Follow your resident tenant & dependent child voids"
           >
             <Navigation className="h-2.5 w-2.5" />
@@ -629,19 +719,20 @@ export default function App() {
               setSelectedBuildingId(id);
               if (!id) setInspectBuildingId(null);
             }}
-            onVillagerRosterUpdate={setVillagerRoster}
-            onVoidsUpdate={setChildVoids}
-            onSanctuariesUpdate={setSanctuaries}
-            onDaemonsUpdate={setDaemons}
-            onAtmosphereUpdate={setAtmosphere}
+            onVillagerRosterUpdate={liveStatSetters.villagerRoster}
+            onVoidsUpdate={liveStatSetters.childVoids}
+            onSanctuariesUpdate={liveStatSetters.sanctuaries}
+            onDaemonsUpdate={liveStatSetters.daemons}
+            onAtmosphereUpdate={liveStatSetters.atmosphere}
             onCommEvents={handleCommEvents}
-            onTreeGrowthUpdate={setTreeGrowth}
+            onTreeGrowthUpdate={liveStatSetters.treeGrowth}
+            graphics={graphics}
           />
 
           {/* Slide-off Top Glass Resource / Vibe / Pollution HUD Strip */}
-          <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex flex-col items-center gap-1 px-2">
+          <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-20 flex flex-col items-center gap-1 px-[max(0.5rem,env(safe-area-inset-left))]">
             <div
-              className={`pointer-events-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-lg border border-white/18 bg-[#06101B]/56 px-2.5 py-1 text-[10px] text-white shadow-lg tabular-nums transition-all duration-300 ease-out ${
+              className={`pointer-events-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-lg border border-white/18 bg-[#06101B]/56 px-2.5 py-1 text-xs text-white shadow-lg tabular-nums transition-all duration-300 ease-out ${
                 hudOpen ? 'translate-y-0 opacity-100' : '-translate-y-12 opacity-0 pointer-events-none'
               }`}
             >
@@ -682,7 +773,7 @@ export default function App() {
                 >
                   <Sparkles className="h-2.5 w-2.5 shrink-0" />
                   <span className="font-mono font-semibold">{Math.round(activeRealm.economy.specialty.stock)}</span>
-                  <span className="hidden sm:inline text-[9px]">{SPECIALTY_META[activeRealm.economy.specialty.key].shortLabel}</span>
+                  <span className="hidden sm:inline text-xs">{SPECIALTY_META[activeRealm.economy.specialty.key].shortLabel}</span>
                 </button>
               )}
               <div className="flex items-center gap-0.5 border-l border-white/15 pl-2" title="Tenants / Capacity">
@@ -700,7 +791,7 @@ export default function App() {
                     setDockCollapsed(false);
                     setDockTab('vibe');
                   }}
-                  className="flex items-center gap-1 border-l border-white/15 pl-2 text-[9px] hover:opacity-90 cursor-pointer"
+                  className="flex items-center gap-1 border-l border-white/15 pl-2 text-xs hover:opacity-90 cursor-pointer"
                   title="Open Neighborhood Vibe & Civic Actions"
                   style={{ color: nbState.vibeColor }}
                 >
@@ -711,7 +802,7 @@ export default function App() {
               )}
 
               {/* Inline Pollution micro-meters: Noise, Damage, Anger */}
-              <div className="flex items-center gap-1.5 border-l border-white/15 pl-2 text-[9px] font-mono" title="Urban Pressure: Noise / Damage / Anger">
+              <div className="flex items-center gap-1.5 border-l border-white/15 pl-2 text-xs font-mono" title="Urban Pressure: Noise / Damage / Anger">
                 <span className="flex items-center gap-0.5 text-amber-300">
                   <Volume2 className="h-2.5 w-2.5" />
                   {livePollution.noise}
@@ -733,7 +824,7 @@ export default function App() {
                   setDockCollapsed(false);
                   setDockTab('comms');
                 }}
-                className="flex items-center gap-1 border-l border-white/15 pl-2 text-[9px] text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                className="flex items-center gap-1 border-l border-white/15 pl-2 text-xs text-emerald-300 hover:text-emerald-200 cursor-pointer"
                 title="Citizen Sentiment (+1/0/-1) & Global Ranks JSON"
               >
                 <MessageSquare className="h-2.5 w-2.5" />
@@ -747,7 +838,7 @@ export default function App() {
                   setDockCollapsed(false);
                   setDockTab('daemons');
                 }}
-                className="flex items-center gap-1 border-l border-white/15 pl-2 text-[9px] text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                className="flex items-center gap-1 border-l border-white/15 pl-2 text-xs text-emerald-300 hover:text-emerald-200 cursor-pointer"
                 title="Sylva Tree Growth Tracker & 11 Daemons"
               >
                 <Trees className="h-2.5 w-2.5" />
@@ -761,17 +852,10 @@ export default function App() {
                   setDockCollapsed(false);
                   setDockTab('daemons');
                 }}
-                className="flex items-center gap-1 border-l border-white/15 pl-2 text-[9px] text-white/85 hover:text-white cursor-pointer"
+                className="flex items-center gap-1 border-l border-white/15 pl-2 text-xs text-white/85 hover:text-white cursor-pointer"
                 title="Open 11 Daemons, Time & Weather"
               >
-                {atmosphere.weather === 'rain' ? (
-                  <CloudRain className="h-2.5 w-2.5 text-sky-300" />
-                ) : atmosphere.phase === 'Night' ? (
-                  <Moon className="h-2.5 w-2.5 text-sky-300" />
-                ) : (
-                  <Sun className="h-2.5 w-2.5 text-amber-300" />
-                )}
-                <span className="font-mono">{formatTimeOfDay(atmosphere.timeOfDay)}</span>
+                <LiveClockChip />
               </button>
 
               <button
@@ -785,11 +869,36 @@ export default function App() {
               </button>
             </div>
             {toast && (
-              <div className="rounded-md border border-cyan-300/40 bg-[#06101B]/72 px-2.5 py-0.5 text-[10px] font-medium text-cyan-100 shadow-lg">
+              <div className="rounded-md border border-cyan-300/40 bg-[#06101B]/72 px-2.5 py-0.5 text-xs font-medium text-cyan-100 shadow-lg">
                 {toast}
               </div>
             )}
           </div>
+
+          {regenUndoUntil > 0 && (
+            <div className="pointer-events-auto fixed left-1/2 top-16 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-xl border border-amber-300/40 bg-[#131722]/95 px-4 py-2 text-sm text-white shadow-xl">
+              <span>Your city was replaced.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  sendRealmWs('realm:undo_regenerate', {});
+                  setRegenUndoUntil(0);
+                  setViewingRealmId(tenantProfile.id);
+                }}
+                className="min-h-[44px] rounded-lg bg-amber-500 px-4 font-semibold text-[#111520] hover:bg-amber-400 cursor-pointer"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss"
+                onClick={() => setRegenUndoUntil(0)}
+                className="min-h-[44px] min-w-[44px] rounded-lg text-white/70 hover:text-white cursor-pointer"
+              >
+                <X className="mx-auto h-4 w-4" />
+              </button>
+            </div>
+          )}
 
           {/* Left Edge Slide-Off: See-through color-coded Wheel of Growth */}
           <GrowthWheel
@@ -884,25 +993,25 @@ export default function App() {
               sendRealmWs('realm:trade_specialty', { targetOwnerId, amount, mode, wantResource });
               showToast(`Dispatched specialty trade ship (${amount} units)`);
             }}
-            villagerRoster={villagerRoster}
-            childVoids={childVoids}
-            sanctuaries={sanctuaries}
             followVillagerId={followVillagerId}
             onFollowVillager={(id) => {
               setInspectBuildingId(null);
               setFollowVillagerId(id);
               if (id) {
-                const v = villagerRoster.find((x) => x.id === id);
+                const v = getLiveStat('villagerRoster').find((x) => x.id === id);
                 if (v) showToast(`Following ${v.name}${v.unitCode ? ` · Unit ${v.unitCode}` : ''}`);
               }
             }}
-            daemons={daemons}
-            atmosphere={atmosphere}
             clockPaused={clockPaused}
             onToggleClockPaused={() => setClockPaused((p) => !p)}
             onJumpTime={(hour) => setTimeJump({ hour, nonce: Date.now() })}
             weatherOverride={weatherOverride}
             onWeatherChange={setWeatherOverride}
+            graphics={graphics}
+            onGraphicsChange={(level) => {
+              setGraphics(level);
+              saveGraphicsLevel(level);
+            }}
             onMarketTrade={(mode, resource, amount) =>
               sendRealmWs('realm:trade', { targetOwnerId: 'market', mode, resource, amount })
             }
@@ -919,6 +1028,7 @@ export default function App() {
               showToast('Unlocked city tech!');
             }}
             onSendAiCommand={(text) => sendRealmWs('realm:chat', { text })}
+            aiCooldownUntil={aiCooldownUntil}
             aiBusy={Boolean(realmAiBusy[activeRealm.ownerId])}
             onVisitRealm={(ownerId) => {
               setViewingRealmId(ownerId);
@@ -929,6 +1039,8 @@ export default function App() {
               setCameraPreset('overview');
               setCameraTrigger((n) => n + 1);
             }}
+            ownRealmName={ownRealm.realmName}
+            ownBuildingCount={ownRealm.buildings.length}
             onRegenerateRealm={() => {
               sendRealmWs('realm:regenerate', {});
               setViewingRealmId(tenantProfile.id);
@@ -937,7 +1049,7 @@ export default function App() {
               setFollowVillagerId(null);
               setCameraPreset('overview');
               setCameraTrigger((n) => n + 1);
-              showToast('Generated a new coastal city');
+              showToast('Generating a new coastal city…');
             }}
             cameraPreset={cameraPreset}
             onCameraPreset={(p) => {

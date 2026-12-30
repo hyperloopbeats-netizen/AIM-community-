@@ -1,6 +1,6 @@
 {
-  "name": "Forgebound Studio",
-  "description": "A multiplayer 2D cooperative platformer orchestrated by specialized AI studio agents that build levels, scale difficulty, and record replays in real time.",
+  "name": "AIM Community",
+  "description": "A multiplayer 3D coastal city builder. Each player grows their own island city, trades with neighbors and AI communities, and can direct an AI council (Gemini, on the server) to plan and build.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

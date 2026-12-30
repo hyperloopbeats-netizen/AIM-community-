@@ -923,6 +923,14 @@ export interface PlayerRealm {
   log: RealmLogEntry[];
   createdAt: number;
   lastTickAt: number;
+  /** Last time the owner was connected (human cities only). */
+  ownerLastSeenAt?: number;
+  /** True while the owner has been offline long enough that the city is paused. */
+  away?: boolean;
+  /** Set on the short version of another player's city that the server sends for lists and trading. */
+  isSummary?: boolean;
+  /** Number of buildings, sent with a summary in place of the buildings themselves. */
+  buildingCount?: number;
 }
 
 export interface BiomePalette {
