@@ -183,66 +183,52 @@ export default function App() {
     }
   }, []);
 
-  // Load initial global citizen ranks JSON once joined
-  useEffect(() => {
-    if (!joined) return;
-    fetch('/api/citizens')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { ranks?: CitizenRankEntry[] } | null) => {
-        if (Array.isArray(data?.ranks)) setCitizenRanks(data.ranks);
-      })
-      .catch(() => undefined);
-  }, [joined]);
+  // The 3D view only simulates citizens of the city being viewed; report them only for our own city
+  const viewingOwnRealmRef = useRef(true);
+  viewingOwnRealmRef.current = viewingRealmId === tenantProfile.id;
 
-  // Seed individual JSON files once initial villagers appear
+  // Register this city's initial citizens with the server once they appear
   useEffect(() => {
-    if (!joined || seededRef.current || villagerRoster.length === 0) return;
+    if (!joined || !connected || seededRef.current || villagerRoster.length === 0) return;
+    if (!viewingOwnRealmRef.current) return;
     seededRef.current = true;
-    fetch('/api/citizens/seed', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        citizens: villagerRoster.map((v) => ({
-          id: v.id,
-          name: v.name,
-          role: v.role,
-          unitCode: v.unitCode || 'A1',
-        })),
-      }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { ranks?: CitizenRankEntry[] } | null) => {
-        if (Array.isArray(data?.ranks)) setCitizenRanks(data.ranks);
-      })
-      .catch(() => undefined);
-  }, [joined, villagerRoster]);
+    sendRealmWs('realm:citizen_events', {
+      seed: villagerRoster.map((v) => ({
+        id: v.id,
+        name: v.name,
+        role: v.role,
+        unitCode: v.unitCode || 'A1',
+      })),
+    });
+  }, [joined, connected, villagerRoster, sendRealmWs]);
 
-  const handleCommEvents = useCallback((events: CitizenCommEvent[]) => {
-    if (events.length === 0) return;
-    fetch('/api/citizens/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ events }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { ranks?: CitizenRankEntry[] } | null) => {
-        if (Array.isArray(data?.ranks)) setCitizenRanks(data.ranks);
-      })
-      .catch(() => undefined);
-  }, []);
+  // Citizen conversations arrive about every 1.2 s; the server accepts one batch per second
+  const pendingCommEventsRef = useRef<CitizenCommEvent[]>([]);
+  const lastCommSendRef = useRef(0);
+  const handleCommEvents = useCallback(
+    (events: CitizenCommEvent[]) => {
+      if (events.length === 0 || !viewingOwnRealmRef.current) return;
+      pendingCommEventsRef.current.push(...events);
+      const now = Date.now();
+      if (now - lastCommSendRef.current < 1100) return;
+      lastCommSendRef.current = now;
+      const batch = pendingCommEventsRef.current.splice(0, 40);
+      pendingCommEventsRef.current = [];
+      sendRealmWs('realm:citizen_events', { events: batch });
+    },
+    [sendRealmWs]
+  );
 
-  const handleInspectCitizenFile = useCallback((citizenId: string | null) => {
-    if (!citizenId) {
-      setInspectedCitizen(null);
-      return;
-    }
-    fetch(`/api/citizens/${encodeURIComponent(citizenId)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((rec: CitizenFileRecord | null) => {
-        if (rec) setInspectedCitizen(rec);
-      })
-      .catch(() => undefined);
-  }, []);
+  const handleInspectCitizenFile = useCallback(
+    (citizenId: string | null) => {
+      if (!citizenId) {
+        setInspectedCitizen(null);
+        return;
+      }
+      sendRealmWs('realm:citizen_file', { citizenId });
+    },
+    [sendRealmWs]
+  );
 
   // WebSocket lifecycle with auto-reconnect (city sync only)
   useEffect(() => {
@@ -288,6 +274,16 @@ export default function App() {
           if (typeof pl.token === 'string' && pl.playerId === tenantProfile.id) {
             storePlayerToken(String(pl.roomId || roomId), pl.token);
           }
+          return;
+        }
+        if (msgType === 'realm:citizen_ranks') {
+          if (pl.ownerId === tenantProfile.id && Array.isArray(pl.ranks)) {
+            setCitizenRanks(pl.ranks as CitizenRankEntry[]);
+          }
+          return;
+        }
+        if (msgType === 'realm:citizen_file') {
+          if (pl.record) setInspectedCitizen(pl.record as CitizenFileRecord);
           return;
         }
         if (msgType === 'realm:init') {

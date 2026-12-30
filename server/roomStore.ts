@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import type { ContinentalState, PlayerRealm } from '../src/shared/realmTypes.ts';
+import type { CitizenFileRecord, ContinentalState, PlayerRealm } from '../src/shared/realmTypes.ts';
 
 /** Everything about a room that has to survive a server restart. */
 export interface StoredRoom {
@@ -9,6 +9,8 @@ export interface StoredRoom {
   savedAt: number;
   /** playerId -> secret token. Never sent to clients. */
   tokens?: Record<string, string>;
+  /** ownerId -> that city's citizens (citizen id -> record). */
+  citizens?: Record<string, Record<string, CitizenFileRecord>>;
 }
 
 export interface RoomStore {

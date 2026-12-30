@@ -44,13 +44,15 @@ import {
 import { runRealmOrchestrator } from './server/realmOrchestrator.ts';
 import { createRoomStoreFromEnv, type RoomStore, type StoredRoom } from './server/roomStore.ts';
 import {
-  ensureCitizensSeeded,
-  getCitizenFile,
-  listGlobalRankArray,
-  loadGlobalRanks,
-  recordCitizenConversations,
-  type IncomingConversationReport,
-} from './server/citizenStore.ts';
+  listRanks,
+  positiveCommsPct as cityPositiveCommsPct,
+  recordConversations,
+  sanitizeReports,
+  sanitizeSeeds,
+  seedCitizens,
+  type CitizenLedger,
+  type ConversationReport,
+} from './server/citizenLedger.ts';
 import {
   computePollutionMetrics,
   createInitialStagnationState,
@@ -85,6 +87,10 @@ interface RoomState {
   tokens: Map<string, string>;
   /** When the last player left, or null while someone is connected. */
   emptySince: number | null;
+  /** ownerId -> that city's own citizens. Saved with the room. */
+  citizens: Map<string, CitizenLedger>;
+  /** playerId -> last time they sent citizen events (rate limit, not saved). */
+  lastCitizenEventAt: Map<string, number>;
 }
 
 const rooms = new Map<string, RoomState>();
@@ -120,6 +126,7 @@ function toStoredRoom(room: RoomState): StoredRoom {
     continent: room.continent,
     savedAt: Date.now(),
     tokens: Object.fromEntries(room.tokens),
+    citizens: Object.fromEntries(room.citizens),
   };
 }
 
@@ -152,6 +159,8 @@ async function loadRoom(roomId: string): Promise<RoomState> {
     continent: createInitialContinent(),
     tokens: new Map(),
     emptySince: Date.now(),
+    citizens: new Map(),
+    lastCitizenEventAt: new Map(),
   };
   let saved: StoredRoom | null = null;
   try {
@@ -164,6 +173,9 @@ async function loadRoom(roomId: string): Promise<RoomState> {
     if (saved.continent) room.continent = saved.continent;
     for (const [pid, token] of Object.entries(saved.tokens ?? {})) {
       if (typeof token === 'string') room.tokens.set(pid, token);
+    }
+    for (const [ownerId, ledger] of Object.entries(saved.citizens ?? {})) {
+      if (ledger && typeof ledger === 'object') room.citizens.set(ownerId, ledger);
     }
   } else {
     // Populate 3 autonomous AI communities so every new room begins with a living trading continent
@@ -253,6 +265,49 @@ function broadcastContinent(room: RoomState): void {
     type: 'realm:continent' as unknown as ServerToClientMessage['type'],
     payload: { continent: room.continent },
   });
+}
+
+function getCitizenLedger(room: RoomState, ownerId: string): CitizenLedger {
+  let ledger = room.citizens.get(ownerId);
+  if (!ledger) {
+    ledger = {};
+    room.citizens.set(ownerId, ledger);
+  }
+  return ledger;
+}
+
+/** Sends a city's citizen ranks to its owner only. */
+function sendCitizenRanks(room: RoomState, ownerId: string): void {
+  const ws = room.sockets.get(ownerId);
+  if (!ws) return;
+  sendJson(ws, {
+    type: 'realm:citizen_ranks' as unknown as ServerToClientMessage['type'],
+    payload: { ownerId, ranks: listRanks(getCitizenLedger(room, ownerId)) },
+  });
+}
+
+/** Records one conversation between the two highest-ranked citizens of a city, if it has two. */
+function recordTopCitizensConversation(
+  room: RoomState,
+  realm: PlayerRealm,
+  report: Omit<ConversationReport, 'citizenId' | 'citizenName' | 'role' | 'unitCode' | 'partnerId' | 'partnerName'>
+): void {
+  const ledger = getCitizenLedger(room, realm.ownerId);
+  const ranks = listRanks(ledger);
+  if (ranks.length < 2) return;
+  const [a, b] = ranks;
+  recordConversations(ledger, [
+    {
+      ...report,
+      citizenId: a.id,
+      citizenName: a.name,
+      role: a.role,
+      unitCode: a.unitCode,
+      partnerId: b.id,
+      partnerName: b.name,
+    },
+  ]);
+  sendCitizenRanks(room, realm.ownerId);
 }
 
 function handleRealmMessage(
@@ -759,27 +814,14 @@ function handleRealmMessage(
         });
       }
       if (typeof res.sentimentBoost === 'number' && res.sentimentBoost !== 0) {
-        const ranks = listGlobalRankArray();
-        if (ranks.length >= 2) {
-          const a = ranks[0];
-          const b = ranks[1];
-          recordCitizenConversations([
-            {
-              citizenId: a.id,
-              citizenName: a.name,
-              role: a.role,
-              unitCode: a.unitCode,
-              partnerId: b.id,
-              partnerName: b.name,
-              topic: action === 'welcome' ? 'Coastal welcome gathering' : action === 'mediate' ? 'Mayor mediated noise issue' : 'Strict quiet hours notice',
-              sentiment: res.sentimentBoost,
-              type: action === 'welcome' ? 'celebration' : action === 'mediate' ? 'friendly' : 'complaint',
-              value: res.sentimentBoost > 0 ? 4 : -2,
-              location: 'Coastal Courtyard',
-              pressureAtTime: realm.economy.pollution?.pressureIndex ?? 18,
-            },
-          ]);
-        }
+        recordTopCitizensConversation(room, realm, {
+          topic: action === 'welcome' ? 'Coastal welcome gathering' : action === 'mediate' ? 'Mayor mediated noise issue' : 'Strict quiet hours notice',
+          sentiment: res.sentimentBoost > 0 ? 1 : -1,
+          type: action === 'welcome' ? 'celebration' : action === 'mediate' ? 'friendly' : 'complaint',
+          value: res.sentimentBoost > 0 ? 4 : -2,
+          location: 'Coastal Courtyard',
+          pressureAtTime: realm.economy.pollution?.pressureIndex ?? 18,
+        });
       }
       broadcastRealm();
       break;
@@ -797,27 +839,14 @@ function handleRealmMessage(
       }
       pushRealmLog(room, realm, { sender: 'Mayor Desk', role: 'director', text: res.message, status: 'ok' });
       if (action === 'beach_bonfire') {
-        const ranks = listGlobalRankArray();
-        if (ranks.length >= 2) {
-          const a = ranks[0];
-          const b = ranks[1];
-          recordCitizenConversations([
-            {
-              citizenId: a.id,
-              citizenName: a.name,
-              role: a.role,
-              unitCode: a.unitCode,
-              partnerId: b.id,
-              partnerName: b.name,
-              topic: 'Beach bonfire night by the shore',
-              sentiment: 1,
-              type: 'celebration',
-              value: 5,
-              location: 'Shoreline Bonfire',
-              pressureAtTime: realm.economy.pollution?.pressureIndex ?? 14,
-            },
-          ]);
-        }
+        recordTopCitizensConversation(room, realm, {
+          topic: 'Beach bonfire night by the shore',
+          sentiment: 1,
+          type: 'celebration',
+          value: 5,
+          location: 'Shoreline Bonfire',
+          pressureAtTime: realm.economy.pollution?.pressureIndex ?? 14,
+        });
       }
       broadcast(room, {
         type: 'realm:fx' as unknown as ServerToClientMessage['type'],
@@ -830,6 +859,32 @@ function handleRealmMessage(
       });
       broadcastRealm();
       break;
+    }
+
+    case 'realm:citizen_events': {
+      // At most one batch per second per player, and only into the sender's own city
+      const now = Date.now();
+      const last = room.lastCitizenEventAt.get(player.id) ?? 0;
+      if (now - last < 1000) return;
+      room.lastCitizenEventAt.set(player.id, now);
+      const ledger = getCitizenLedger(room, realm.ownerId);
+      seedCitizens(ledger, sanitizeSeeds(payload.seed), now);
+      recordConversations(ledger, sanitizeReports(payload.events), now);
+      sendCitizenRanks(room, realm.ownerId);
+      return;
+    }
+
+    case 'realm:citizen_file': {
+      const citizenId = String(payload.citizenId || '');
+      const record = getCitizenLedger(room, realm.ownerId)[citizenId] ?? null;
+      const ws = room.sockets.get(player.id);
+      if (ws) {
+        sendJson(ws, {
+          type: 'realm:citizen_file' as unknown as ServerToClientMessage['type'],
+          payload: { ownerId: realm.ownerId, citizenId, record },
+        });
+      }
+      return;
     }
 
     case 'realm:regenerate': {
@@ -959,46 +1014,6 @@ async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '100kb' }));
 
-  // Citizen Communication JSON Store (+1 / 0 / -1) & Global Ranks (0-100)
-  app.get('/api/citizens', (_req, res) => {
-    const doc = loadGlobalRanks();
-    res.json({ ranks: listGlobalRankArray(), updatedAt: doc.updatedAt });
-  });
-
-  app.get('/api/citizens/ranks/global', (_req, res) => {
-    res.json(loadGlobalRanks());
-  });
-
-  app.post('/api/citizens/seed', (req, res) => {
-    const body = req.body as { citizens?: Array<{ id: string; name: string; role: string; unitCode: string }> };
-    if (!Array.isArray(body?.citizens)) {
-      res.status(400).json({ error: 'Expected citizens array.' });
-      return;
-    }
-    const ranks = ensureCitizensSeeded(body.citizens.slice(0, 60));
-    res.json({ ranks });
-  });
-
-  app.post('/api/citizens/conversations', (req, res) => {
-    const body = req.body as { events?: IncomingConversationReport[] };
-    if (!Array.isArray(body?.events)) {
-      res.status(400).json({ error: 'Expected events array.' });
-      return;
-    }
-    const valid = body.events.filter((e) => e && typeof e.citizenId === 'string').slice(0, 40);
-    const ranks = recordCitizenConversations(valid);
-    res.json({ ok: true, count: valid.length, ranks });
-  });
-
-  app.get('/api/citizens/:id', (req, res) => {
-    const rec = getCitizenFile(req.params.id);
-    if (!rec) {
-      res.status(404).json({ error: 'Citizen JSON file not found.' });
-      return;
-    }
-    res.json(rec);
-  });
-
   const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
 
@@ -1098,6 +1113,7 @@ async function startServer(): Promise<void> {
           playerId
         );
         broadcastContinent(room);
+        sendCitizenRanks(room, playerId);
         markRoomDirty(room);
         return;
       }
@@ -1138,16 +1154,6 @@ async function startServer(): Promise<void> {
     for (const room of rooms.values()) {
       if (room.players.size === 0) continue;
 
-      // Rolling citizen positive comms ratio from the citizen rank store, computed once per tick
-      const globalRanks = listGlobalRankArray();
-      let posSum = 0;
-      let totChats = 0;
-      for (const cr of globalRanks) {
-        posSum += cr.positiveCount;
-        totChats += cr.positiveCount + cr.neutralCount + cr.negativeCount;
-      }
-      const positiveCommsPct = totChats > 0 ? Math.round((posSum / totChats) * 100) : 68;
-
       for (const realm of room.realms.values()) {
         // Pause human cities whose owner has been offline for a long time
         if (!realm.isAi && !room.sockets.has(realm.ownerId)) {
@@ -1156,6 +1162,7 @@ async function startServer(): Promise<void> {
           realm.away = away;
           if (away) continue;
         }
+        const positiveCommsPct = cityPositiveCommsPct(room.citizens.get(realm.ownerId));
         // Gentle dynamic market demand wave per realm
         const wave = Math.sin(now * 0.00018 + realm.seed * 0.01) * 0.22;
         realm.economy.marketIndex = Number((1.0 + wave + Math.min(0.18, realm.buildings.length * 0.015)).toFixed(2));
