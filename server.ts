@@ -94,6 +94,10 @@ interface RoomState {
   lastCitizenEventAt: Map<string, number>;
   /** playerId -> ownerId of the other city they are looking at (absent when viewing their own). */
   viewing: Map<string, string>;
+  /** ownerId -> the city (and its citizens) replaced by "New Biome", kept for a short undo window. Not saved. */
+  replacedRealms: Map<string, { realm: PlayerRealm; citizens: CitizenLedger | undefined; until: number }>;
+  /** playerId -> last time they used "New Biome". */
+  lastRegenerateAt: Map<string, number>;
   /** Economy ticks since the room loaded; city history is sent every 5th tick. */
   tickCount: number;
 }
@@ -105,6 +109,8 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+const REGENERATE_UNDO_MS = 2 * 60 * 1000;
+const REGENERATE_COOLDOWN_MS = 30 * 1000;
 const MAX_ROOMS = Math.max(1, Number(process.env.MAX_ROOMS) || 50);
 /** An empty room is saved and dropped from memory after this long. */
 const ROOM_IDLE_UNLOAD_MS = (Number(process.env.ROOM_IDLE_UNLOAD_SECONDS) || 600) * 1000;
@@ -168,6 +174,8 @@ async function loadRoom(roomId: string): Promise<RoomState> {
     citizens: new Map(),
     lastCitizenEventAt: new Map(),
     viewing: new Map(),
+    replacedRealms: new Map(),
+    lastRegenerateAt: new Map(),
     tickCount: 0,
   };
   let saved: StoredRoom | null = null;
@@ -1011,11 +1019,53 @@ function handleRealmMessage(
     }
 
     case 'realm:regenerate': {
+      const now = Date.now();
+      const last = room.lastRegenerateAt.get(player.id) ?? 0;
+      if (now - last < REGENERATE_COOLDOWN_MS) {
+        const wait = Math.ceil((REGENERATE_COOLDOWN_MS - (now - last)) / 1000);
+        pushRealmLog(room, realm, { sender: 'Royal Architect', role: 'architect', text: `You can make a new city again in ${wait} seconds.`, status: 'error' });
+        return;
+      }
+      room.lastRegenerateAt.set(player.id, now);
+      // Keep the old city for a while so the player can undo
+      room.replacedRealms.set(player.id, {
+        realm,
+        citizens: room.citizens.get(player.id),
+        until: now + REGENERATE_UNDO_MS,
+      });
+      room.citizens.delete(player.id);
       const salt = Math.floor(Math.random() * 100000);
       const next = createUniquePlayerRealm(player.id, player.name, player.color, room.roomId, salt);
+      next.ownerLastSeenAt = now;
       room.realms.set(player.id, next);
       realm = next;
       broadcastRealm();
+      sendCitizenRanks(room, player.id);
+      const ws = room.sockets.get(player.id);
+      if (ws) {
+        sendJson(ws, {
+          type: 'realm:regenerated' as unknown as ServerToClientMessage['type'],
+          payload: { ownerId: player.id, undoSeconds: REGENERATE_UNDO_MS / 1000 },
+        });
+      }
+      break;
+    }
+
+    case 'realm:undo_regenerate': {
+      const saved = room.replacedRealms.get(player.id);
+      room.replacedRealms.delete(player.id);
+      if (!saved || saved.until < Date.now()) {
+        pushRealmLog(room, realm, { sender: 'Royal Architect', role: 'architect', text: 'Your previous city can no longer be restored.', status: 'error' });
+        return;
+      }
+      saved.realm.ownerLastSeenAt = Date.now();
+      room.realms.set(player.id, saved.realm);
+      if (saved.citizens) room.citizens.set(player.id, saved.citizens);
+      else room.citizens.delete(player.id);
+      realm = saved.realm;
+      broadcastRealm();
+      sendCitizenRanks(room, player.id);
+      pushRealmLog(room, realm, { sender: 'Royal Architect', role: 'architect', text: `Restored ${realm.realmName}.`, status: 'ok' });
       break;
     }
 
@@ -1456,6 +1506,9 @@ async function startServer(): Promise<void> {
   setInterval(() => {
     const now = Date.now();
     for (const room of Array.from(rooms.values())) {
+      for (const [ownerId, replaced] of room.replacedRealms) {
+        if (replaced.until < now) room.replacedRealms.delete(ownerId);
+      }
       if (room.sockets.size > 0 || room.realmBusy.size > 0) continue;
       if (room.emptySince === null || now - room.emptySince < ROOM_IDLE_UNLOAD_MS) continue;
       void (async () => {

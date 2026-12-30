@@ -165,6 +165,13 @@ export default function App() {
   const [realmAiBusy, setRealmAiBusy] = useState<Record<string, boolean>>({});
   // When our own AI cooldown ends (ms timestamp), as told by the server
   const [aiCooldownUntil, setAiCooldownUntil] = useState(0);
+  // When the last "New Biome" can no longer be undone (ms timestamp), or 0
+  const [regenUndoUntil, setRegenUndoUntil] = useState(0);
+  useEffect(() => {
+    if (regenUndoUntil <= 0) return;
+    const t = window.setTimeout(() => setRegenUndoUntil(0), Math.max(0, regenUndoUntil - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [regenUndoUntil]);
   const [placementGrid, setPlacementGrid] = useState<'grid' | 'free'>('grid');
   const [showInteriors, setShowInteriors] = useState(false);
   const [inspectBuildingId, setInspectBuildingId] = useState<string | null>(null);
@@ -298,6 +305,13 @@ export default function App() {
         if (msgType === 'auth:token') {
           if (typeof pl.token === 'string' && pl.playerId === tenantProfile.id) {
             storePlayerToken(String(pl.roomId || roomId), pl.token);
+          }
+          return;
+        }
+        if (msgType === 'realm:regenerated') {
+          if (pl.ownerId === tenantProfile.id) {
+            const seconds = typeof pl.undoSeconds === 'number' ? pl.undoSeconds : 0;
+            setRegenUndoUntil(seconds > 0 ? Date.now() + seconds * 1000 : 0);
           }
           return;
         }
@@ -844,6 +858,31 @@ export default function App() {
             )}
           </div>
 
+          {regenUndoUntil > 0 && (
+            <div className="pointer-events-auto fixed left-1/2 top-16 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-xl border border-amber-300/40 bg-[#131722]/95 px-4 py-2 text-sm text-white shadow-xl">
+              <span>Your city was replaced.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  sendRealmWs('realm:undo_regenerate', {});
+                  setRegenUndoUntil(0);
+                  setViewingRealmId(tenantProfile.id);
+                }}
+                className="min-h-[44px] rounded-lg bg-amber-500 px-4 font-semibold text-[#111520] hover:bg-amber-400 cursor-pointer"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss"
+                onClick={() => setRegenUndoUntil(0)}
+                className="min-h-[44px] min-w-[44px] rounded-lg text-white/70 hover:text-white cursor-pointer"
+              >
+                <X className="mx-auto h-4 w-4" />
+              </button>
+            </div>
+          )}
+
           {/* Left Edge Slide-Off: See-through color-coded Wheel of Growth */}
           <GrowthWheel
             realm={activeRealm}
@@ -978,6 +1017,8 @@ export default function App() {
               setCameraPreset('overview');
               setCameraTrigger((n) => n + 1);
             }}
+            ownRealmName={ownRealm.realmName}
+            ownBuildingCount={ownRealm.buildings.length}
             onRegenerateRealm={() => {
               sendRealmWs('realm:regenerate', {});
               setViewingRealmId(tenantProfile.id);
@@ -986,7 +1027,7 @@ export default function App() {
               setFollowVillagerId(null);
               setCameraPreset('overview');
               setCameraTrigger((n) => n + 1);
-              showToast('Generated a new coastal city');
+              showToast('Generating a new coastal city…');
             }}
             cameraPreset={cameraPreset}
             onCameraPreset={(p) => {

@@ -133,6 +133,9 @@ interface RealmBottomDockProps {
   aiCooldownUntil?: number;
   onVisitRealm: (ownerId: string) => void;
   onRegenerateRealm: () => void;
+  /** Name and building count of the player's own city, for the "New Biome" confirmation. */
+  ownRealmName: string;
+  ownBuildingCount: number;
   cameraPreset: CameraPreset;
   onCameraPreset: (p: CameraPreset) => void;
   citizenRanks?: CitizenRankEntry[];
@@ -198,6 +201,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
   const [giveRes, setGiveRes] = useState<ResourceKey>('food');
   const [giveAmt, setGiveAmt] = useState(25);
   const [wantRes, setWantRes] = useState<ResourceKey>('ore');
+  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
 
   const selectedBuilding = props.selectedBuildingId
     ? props.realm.buildings.find((b) => b.id === props.selectedBuildingId) ?? null
@@ -323,6 +327,49 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
           >
             <X className="h-3 w-3" />
           </button>
+        </div>
+      )}
+
+      {confirmRegenerate && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="regen-title"
+          onClick={() => setConfirmRegenerate(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl border border-white/15 bg-[#131722] p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="regen-title" className="text-base font-semibold text-white">
+              Replace your city?
+            </h2>
+            <p className="mt-2 text-sm text-slate-300">
+              This replaces {props.ownRealmName} and its {props.ownBuildingCount}{' '}
+              {props.ownBuildingCount === 1 ? 'building' : 'buildings'} with a new, empty city. You can undo it for 2 minutes.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setConfirmRegenerate(false)}
+                className="min-h-[44px] flex-1 rounded-lg border border-white/15 px-3 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmRegenerate(false);
+                  props.onRegenerateRealm();
+                }}
+                className="min-h-[44px] flex-1 rounded-lg bg-rose-500 px-3 text-sm font-semibold text-white hover:bg-rose-400 cursor-pointer"
+              >
+                Replace city
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1254,7 +1301,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                     </span>
                     <button
                       type="button"
-                      onClick={props.onRegenerateRealm}
+                      onClick={() => setConfirmRegenerate(true)}
                       className="flex items-center gap-1 text-[9px] text-slate-300 hover:text-white cursor-pointer"
                     >
                       <RefreshCw className="h-2.5 w-2.5" />
