@@ -1,0 +1,40 @@
+{
+  "id": "v-arr-my9ohpr3-18",
+  "name": "Dax",
+  "role": "concierge",
+  "unitCode": "103A",
+  "rank": 53,
+  "positiveCount": 1,
+  "neutralCount": 1,
+  "negativeCount": 0,
+  "totalValue": 3,
+  "lastSentiment": 1,
+  "lastType": "friendly",
+  "lastUpdated": 1798607660322,
+  "conversations": [
+    {
+      "id": "conv-my9ok8pu-qx5i",
+      "t": 1798607660322,
+      "partnerId": "v-arr-my9ohpr3-17",
+      "partnerName": "Elena",
+      "sentiment": 1,
+      "type": "friendly",
+      "value": 3,
+      "topic": "rooftop garden harvest",
+      "location": "coastal plaza",
+      "pressureAtTime": 23
+    },
+    {
+      "id": "conv-my9ojpej-dgn6",
+      "t": 1798607635291,
+      "partnerId": "v-2",
+      "partnerName": "Tomas",
+      "sentiment": 0,
+      "type": "neutral",
+      "value": 0,
+      "topic": "trash pickup schedule",
+      "location": "coastal plaza",
+      "pressureAtTime": 54
+    }
+  ]
+}
