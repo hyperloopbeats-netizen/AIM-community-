@@ -92,6 +92,10 @@ interface RoomState {
   citizens: Map<string, CitizenLedger>;
   /** playerId -> last time they sent citizen events (rate limit, not saved). */
   lastCitizenEventAt: Map<string, number>;
+  /** playerId -> ownerId of the other city they are looking at (absent when viewing their own). */
+  viewing: Map<string, string>;
+  /** Economy ticks since the room loaded; city history is sent every 5th tick. */
+  tickCount: number;
 }
 
 const rooms = new Map<string, RoomState>();
@@ -163,6 +167,8 @@ async function loadRoom(roomId: string): Promise<RoomState> {
     emptySince: Date.now(),
     citizens: new Map(),
     lastCitizenEventAt: new Map(),
+    viewing: new Map(),
+    tickCount: 0,
   };
   let saved: StoredRoom | null = null;
   try {
@@ -238,11 +244,111 @@ function broadcast(room: RoomState, msg: ServerToClientMessage, excludePlayerId?
   }
 }
 
+/** Rounds fractional numbers to 2 decimals while serializing. */
+function roundNumbers(_key: string, value: unknown): unknown {
+  return typeof value === 'number' && !Number.isInteger(value) ? Math.round(value * 100) / 100 : value;
+}
+
+/** Sends a city's message only to its owner and to players currently viewing that city. */
+function sendRealmScoped(room: RoomState, msg: ServerToClientMessage): void {
+  const p = msg.payload;
+  const ownerId =
+    typeof p.ownerId === 'string' ? p.ownerId : ((p.realm as PlayerRealm | undefined)?.ownerId ?? '');
+  if (!ownerId) return;
+  const encoded = JSON.stringify(msg);
+  for (const [pid, ws] of room.sockets.entries()) {
+    if (pid !== ownerId && room.viewing.get(pid) !== ownerId) continue;
+    if (ws.readyState === WebSocket.OPEN) ws.send(encoded);
+  }
+}
+
+/** A city as the 2 s tick sends it: no log (realm:log streams it) and history only now and then. */
+function realmForTick(realm: PlayerRealm, includeHistory: boolean): Record<string, unknown> {
+  const economy: Record<string, unknown> = { ...realm.economy };
+  if (!includeHistory) delete economy.history;
+  const out: Record<string, unknown> = { ...realm, economy };
+  delete out.log;
+  return out;
+}
+
+/**
+ * A short version of a city for the city list and trading: identity, trade standing, stock and
+ * headline numbers. No buildings, log, history or detailed economy.
+ */
+function realmSummary(realm: PlayerRealm): Record<string, unknown> {
+  const e = realm.economy;
+  return {
+    ownerId: realm.ownerId,
+    ownerName: realm.ownerName,
+    realmName: realm.realmName,
+    bannerColor: realm.bannerColor,
+    seed: realm.seed,
+    biome: realm.biome,
+    islandRadius: realm.islandRadius,
+    castleTier: realm.castleTier,
+    isAi: realm.isAi,
+    aiSpecialty: realm.aiSpecialty,
+    aiDemand: realm.aiDemand,
+    aiPersonality: realm.aiPersonality,
+    trustScore: realm.trustScore,
+    away: realm.away,
+    createdAt: realm.createdAt,
+    lastTickAt: realm.lastTickAt,
+    buildings: [],
+    log: [],
+    isSummary: true,
+    buildingCount: realm.buildings.length,
+    economy: {
+      resources: e.resources,
+      storageCap: e.storageCap,
+      specialty: e.specialty,
+      prosperity: e.prosperity,
+      population: e.population,
+      popCap: e.popCap,
+      morale: e.morale,
+      marketIndex: e.marketIndex,
+      history: [],
+    },
+  };
+}
+
+/**
+ * Sends each player their own city in full, the city they are visiting (if any) in full,
+ * and a short summary of every other city.
+ */
+function sendCityStates(room: RoomState, includeHistory: boolean): void {
+  const order = Array.from(room.realms.keys());
+  const summaries = new Map<string, Record<string, unknown>>();
+  for (const [ownerId, realm] of room.realms) summaries.set(ownerId, realmSummary(realm));
+  for (const [pid, ws] of room.sockets.entries()) {
+    if (ws.readyState !== WebSocket.OPEN) continue;
+    const own = room.realms.get(pid);
+    const viewedId = room.viewing.get(pid);
+    const viewed = viewedId ? room.realms.get(viewedId) : undefined;
+    const others: Record<string, unknown>[] = [];
+    for (const [ownerId, summary] of summaries) {
+      if (ownerId === pid || ownerId === viewedId) continue;
+      others.push(summary);
+    }
+    const msg = {
+      type: 'realm:tick',
+      payload: {
+        own: own ? realmForTick(own, includeHistory) : null,
+        viewed: viewed ? realmForTick(viewed, includeHistory) : null,
+        summaries: others,
+        order,
+        continent: room.continent,
+      },
+    };
+    ws.send(JSON.stringify(msg, roundNumbers));
+  }
+}
+
 function pushRealmLog(room: RoomState, realm: PlayerRealm, entry: Omit<RealmLogEntry, 'id' | 't'>): void {
   const full: RealmLogEntry = { id: makeId('rlog'), t: Date.now(), ...entry };
   realm.log.push(full);
   if (realm.log.length > 60) realm.log.splice(0, realm.log.length - 60);
-  broadcast(room, {
+  sendRealmScoped(room, {
     type: 'realm:log' as unknown as ServerToClientMessage['type'],
     payload: { ownerId: realm.ownerId, entry: full },
   });
@@ -326,7 +432,7 @@ function handleRealmMessage(
 
   const broadcastRealm = () => {
     computeRealmMetrics(realm!, room.continent);
-    broadcast(room, {
+    sendRealmScoped(room, {
       type: 'realm:update' as unknown as ServerToClientMessage['type'],
       payload: { realm },
     });
@@ -334,6 +440,24 @@ function handleRealmMessage(
   };
 
   switch (type) {
+    case 'realm:view': {
+      const ownerId = String(payload.ownerId || '');
+      const target = room.realms.get(ownerId);
+      if (!target || ownerId === player.id) {
+        room.viewing.delete(player.id);
+        return;
+      }
+      room.viewing.set(player.id, ownerId);
+      const ws = room.sockets.get(player.id);
+      if (ws) {
+        sendJson(ws, {
+          type: 'realm:update' as unknown as ServerToClientMessage['type'],
+          payload: { realm: target },
+        });
+      }
+      return;
+    }
+
     case 'realm:build': {
       const kind = String(payload.kind || '') as BuildingKind;
       const x = Number(payload.x);
@@ -374,7 +498,7 @@ function handleRealmMessage(
         realm.economy.population = Math.min(realm.economy.popCap, realm.economy.population + newcomers);
       }
       broadcastRealm();
-      broadcast(room, {
+      sendRealmScoped(room, {
         type: 'realm:fx' as unknown as ServerToClientMessage['type'],
         payload: { ownerId: realm.ownerId, x: building.x, z: building.z, color: def.accentColor },
       });
@@ -400,7 +524,7 @@ function handleRealmMessage(
       spendResources(realm.economy.resources, cost);
       b.level += 1;
       broadcastRealm();
-      broadcast(room, {
+      sendRealmScoped(room, {
         type: 'realm:fx' as unknown as ServerToClientMessage['type'],
         payload: { ownerId: realm.ownerId, x: b.x, z: b.z, color: '#FBBF24' },
       });
@@ -574,7 +698,7 @@ function handleRealmMessage(
         if (room.continent.tradeHistory.length > 20) room.continent.tradeHistory.pop();
         computeRealmMetrics(target, room.continent);
         broadcastRealm();
-        broadcast(room, {
+        sendRealmScoped(room, {
           type: 'realm:update' as unknown as ServerToClientMessage['type'],
           payload: { realm: target },
         });
@@ -606,7 +730,7 @@ function handleRealmMessage(
         if (room.continent.tradeHistory.length > 20) room.continent.tradeHistory.pop();
         computeRealmMetrics(target, room.continent);
         broadcastRealm();
-        broadcast(room, {
+        sendRealmScoped(room, {
           type: 'realm:update' as unknown as ServerToClientMessage['type'],
           payload: { realm: target },
         });
@@ -691,7 +815,7 @@ function handleRealmMessage(
       if (room.continent.tradeHistory.length > 20) room.continent.tradeHistory.pop();
       computeRealmMetrics(target, room.continent);
       broadcastRealm();
-      broadcast(room, {
+      sendRealmScoped(room, {
         type: 'realm:update' as unknown as ServerToClientMessage['type'],
         payload: { realm: target },
       });
@@ -746,7 +870,7 @@ function handleRealmMessage(
 
       computeRealmMetrics(target, room.continent);
       broadcastRealm();
-      broadcast(room, {
+      sendRealmScoped(room, {
         type: 'realm:update' as unknown as ServerToClientMessage['type'],
         payload: { realm: target },
       });
@@ -784,10 +908,7 @@ function handleRealmMessage(
         computeRealmMetrics(r, room.continent);
       }
       broadcastContinent(room);
-      broadcast(room, {
-        type: 'realm:all_updated' as unknown as ServerToClientMessage['type'],
-        payload: { realms: Array.from(room.realms.values()) },
-      });
+      sendCityStates(room, false);
       pushRealmLog(room, realm, {
         sender: 'Creative Director',
         role: 'director',
@@ -810,7 +931,7 @@ function handleRealmMessage(
       }
       pushRealmLog(room, realm, { sender: 'Neighborhood', role: 'director', text: res.message, status: 'ok' });
       if (res.disturbance) {
-        broadcast(room, {
+        sendRealmScoped(room, {
           type: 'realm:fx' as unknown as ServerToClientMessage['type'],
           payload: { ownerId: realm.ownerId, x: res.disturbance.x, z: res.disturbance.z, color: action === 'quiet_hours' ? '#38BDF8' : '#34D399' },
         });
@@ -850,7 +971,7 @@ function handleRealmMessage(
           pressureAtTime: realm.economy.pollution?.pressureIndex ?? 14,
         });
       }
-      broadcast(room, {
+      sendRealmScoped(room, {
         type: 'realm:fx' as unknown as ServerToClientMessage['type'],
         payload: {
           ownerId: realm.ownerId,
@@ -925,7 +1046,7 @@ function handleRealmMessage(
       }
       aiBudget.record(player.id);
       room.realmBusy.add(realm.ownerId);
-      broadcast(room, {
+      sendRealmScoped(room, {
         type: 'realm:busy' as unknown as ServerToClientMessage['type'],
         payload: { ownerId: realm.ownerId, busy: true, cooldownSeconds: aiBudget.cooldownSeconds(player.id) },
       });
@@ -979,7 +1100,7 @@ function handleRealmMessage(
             };
             activeRealm.buildings.push(nb);
             builtCount += 1;
-            broadcast(room, {
+            sendRealmScoped(room, {
               type: 'realm:fx' as unknown as ServerToClientMessage['type'],
               payload: { ownerId: activeRealm.ownerId, x: nb.x, z: nb.z, color: def.accentColor },
             });
@@ -992,7 +1113,7 @@ function handleRealmMessage(
               if (canAfford(activeRealm.economy.resources, upCost)) {
                 spendResources(activeRealm.economy.resources, upCost);
                 keep.level += 1;
-                broadcast(room, {
+                sendRealmScoped(room, {
                   type: 'realm:fx' as unknown as ServerToClientMessage['type'],
                   payload: { ownerId: activeRealm.ownerId, x: keep.x, z: keep.z, color: '#FBBF24' },
                 });
@@ -1001,7 +1122,7 @@ function handleRealmMessage(
           }
 
           computeRealmMetrics(activeRealm, room.continent);
-          broadcast(room, {
+          sendRealmScoped(room, {
             type: 'realm:update' as unknown as ServerToClientMessage['type'],
             payload: { realm: activeRealm },
           });
@@ -1026,7 +1147,7 @@ function handleRealmMessage(
           );
           markRoomDirty(room);
           room.realmBusy.delete(activeRealm.ownerId);
-          broadcast(room, {
+          sendRealmScoped(room, {
             type: 'realm:busy' as unknown as ServerToClientMessage['type'],
             payload: { ownerId: activeRealm.ownerId, busy: false, cooldownSeconds: aiBudget.cooldownSeconds(requestedBy) },
           });
@@ -1132,16 +1253,11 @@ async function startServer(): Promise<void> {
         sendJson(ws, {
           type: 'realm:init' as unknown as ServerToClientMessage['type'],
           payload: {
-            realms: Array.from(room.realms.values()),
+            realms: Array.from(room.realms.values()).map((r) => (r.ownerId === playerId ? r : realmSummary(r))),
             ownerId: playerId,
             continent: room.continent,
           },
         });
-        broadcast(
-          room,
-          { type: 'realm:update' as unknown as ServerToClientMessage['type'], payload: { realm } },
-          playerId
-        );
         broadcastContinent(room);
         sendCitizenRanks(room, playerId);
         markRoomDirty(room);
@@ -1170,6 +1286,7 @@ async function startServer(): Promise<void> {
       if (room.sockets.get(meta.playerId) === ws) {
         room.sockets.delete(meta.playerId);
         room.players.delete(meta.playerId);
+        room.viewing.delete(meta.playerId);
         const realm = room.realms.get(meta.playerId);
         if (realm) realm.ownerLastSeenAt = Date.now();
         if (room.sockets.size === 0) room.emptySince = Date.now();
@@ -1325,13 +1442,8 @@ async function startServer(): Promise<void> {
       }
       recalculateContinent(room.continent, Array.from(room.realms.values()));
       markRoomDirty(room);
-      broadcast(room, {
-        type: 'realm:all_updated' as unknown as ServerToClientMessage['type'],
-        payload: {
-          realms: Array.from(room.realms.values()),
-          continent: room.continent,
-        },
-      });
+      room.tickCount += 1;
+      sendCityStates(room, room.tickCount % 5 === 1);
     }
   }, 2000);
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLiveStat } from '../lib/liveStats.ts';
 import {
   ChevronDown,
   ChevronUp,
@@ -113,13 +114,10 @@ interface RealmBottomDockProps {
     mode: 'specialty' | 'resource',
     wantResource?: ResourceKey
   ) => void;
-  villagerRoster: VillagerRosterItem[];
-  childVoids: ChildVoidRosterItem[];
-  sanctuaries: HabitatSanctuary[];
+
   followVillagerId: string | null;
   onFollowVillager: (id: string | null) => void;
-  daemons: DaemonSnapshot[];
-  atmosphere: AtmosphereSummary;
+
   clockPaused: boolean;
   onToggleClockPaused: () => void;
   onJumpTime: (hour: number) => void;
@@ -227,6 +225,16 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
     props.onSendAiCommand(aiDraft.trim());
     setAiDraft('');
   };
+
+  // Live 3D-view stats, subscribed only while a panel that shows them is open
+  const dockOpen = !props.collapsed;
+  const villagerRoster = useLiveStat(
+    'villagerRoster',
+    dockOpen && (props.tab === 'vibe' || props.tab === 'comms' || props.tab === 'logistics')
+  );
+  const childVoids = useLiveStat('childVoids', dockOpen && props.tab === 'logistics');
+  const daemons = useLiveStat('daemons', dockOpen && props.tab === 'daemons');
+  const atmosphere = useLiveStat('atmosphere', dockOpen && props.tab === 'daemons');
 
   const eco = props.realm.economy;
   const logi = eco.logistics;
@@ -351,7 +359,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                 { id: 'economy', label: 'Econ', icon: Coins, color: '#F59E0B' },
                 { id: 'trade', label: `Trade ${props.allRealms.length}`, icon: ArrowLeftRight, color: '#A78BFA' },
                 { id: 'continent', label: `E${props.continent.era}`, icon: Compass, color: '#22D3EE' },
-                { id: 'daemons', label: `${props.daemons.length || 11} AI`, icon: Cpu, color: '#10B981' },
+                { id: 'daemons', label: `${daemons.length || 11} AI`, icon: Cpu, color: '#10B981' },
                 { id: 'agents', label: 'Council', icon: Bot, color: '#F472B6' },
               ] as const
             ).map((t) => {
@@ -641,7 +649,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                   <div className="lg:col-span-3 rounded-lg border border-white/12 bg-[#030A13]/45 p-1.5 space-y-1">
                     <div className="font-semibold text-[9px] text-white">Live Citizen Actions</div>
                     <div className="space-y-0.5 max-h-[78px] overflow-y-auto studio-scroll text-[8px]">
-                      {props.villagerRoster.slice(0, 6).map((v) => (
+                      {villagerRoster.slice(0, 6).map((v) => (
                         <div key={v.id} className="flex items-center justify-between gap-1 rounded bg-white/[0.03] px-1.5 py-0.5">
                           <span className="truncate text-white/85">
                             <span className="font-semibold text-white">{v.name}:</span> {v.activity}
@@ -680,7 +688,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                     {(props.citizenRanks ?? []).length > 0 ? (
                       (props.citizenRanks ?? []).slice(0, 20).map((c) => {
                         const selected = props.inspectedCitizen?.id === c.id;
-                        const liveV = props.villagerRoster.find((v) => v.id === c.id);
+                        const liveV = villagerRoster.find((v) => v.id === c.id);
                         return (
                           <button
                             key={c.id}
@@ -725,7 +733,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                         );
                       })
                     ) : (
-                      props.villagerRoster.slice(0, 12).map((v) => (
+                      villagerRoster.slice(0, 12).map((v) => (
                         <button
                           key={v.id}
                           type="button"
@@ -993,10 +1001,10 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                   <div className="flex items-center gap-1 text-[10px] font-semibold text-slate-300 shrink-0 pr-1">
                     <Users className="h-3 w-3 text-sky-400" />
                     <span>
-                      Tenants ({props.villagerRoster.length}) · Voids ({props.childVoids.length})
+                      Tenants ({villagerRoster.length}) · Voids ({childVoids.length})
                     </span>
                   </div>
-                  {props.villagerRoster.map((v) => {
+                  {villagerRoster.map((v) => {
                     const watching = props.followVillagerId === v.id;
                     const vCount = v.voidCount ?? 0;
                     return (
@@ -1463,12 +1471,12 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                 <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
                   <div className="flex items-center gap-1 flex-wrap">
                     <span className="font-semibold text-white flex items-center gap-1">
-                      {props.atmosphere.phase === 'Night' ? (
+                      {atmosphere.phase === 'Night' ? (
                         <Moon className="h-3 w-3 text-sky-300" />
                       ) : (
                         <Sun className="h-3 w-3 text-amber-300" />
                       )}
-                      D{props.atmosphere.dayCount} {formatTimeOfDay(props.atmosphere.timeOfDay)} {props.atmosphere.phase}
+                      D{atmosphere.dayCount} {formatTimeOfDay(atmosphere.timeOfDay)} {atmosphere.phase}
                     </span>
                     <button
                       type="button"
@@ -1538,7 +1546,7 @@ export const RealmBottomDock: React.FC<RealmBottomDockProps> = (props) => {
                 </div>
 
                 <div className="grid grid-cols-3 gap-1 sm:grid-cols-6">
-                  {props.daemons.map((dm) => (
+                  {daemons.map((dm) => (
                     <div
                       key={dm.id}
                       className="rounded-md border border-white/12 bg-[#030A13]/45 px-1.5 py-1 text-[9px]"

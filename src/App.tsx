@@ -54,6 +54,8 @@ import type {
   WeatherKind,
 } from './shared/realmTypes.ts';
 import { studioAudio } from './lib/audio.ts';
+import { mergeRealmTick } from './lib/mergeRealmTick.ts';
+import { getLiveStat, liveStatSetters, subscribeLiveStat, useLiveStat } from './lib/liveStats.ts';
 
 function getStoredTenantProfile(): TenantProfile {
   try {
@@ -115,6 +117,23 @@ function getRoomFromUrl(): string {
   return (params.get('room') || 'city-1').replace(/[^a-zA-Z0-9_-]/g, '') || 'city-1';
 }
 
+/** Time and weather chip; re-renders on its own as the 3D view's clock moves. */
+function LiveClockChip() {
+  const atmosphere = useLiveStat('atmosphere');
+  return (
+    <>
+      {atmosphere.weather === 'rain' ? (
+        <CloudRain className="h-2.5 w-2.5 text-sky-300" />
+      ) : atmosphere.phase === 'Night' ? (
+        <Moon className="h-2.5 w-2.5 text-sky-300" />
+      ) : (
+        <Sun className="h-2.5 w-2.5 text-amber-300" />
+      )}
+      <span className="font-mono">{formatTimeOfDay(atmosphere.timeOfDay)}</span>
+    </>
+  );
+}
+
 export default function App() {
   const [tenantProfile, setTenantProfile] = useState<TenantProfile>(() => getStoredTenantProfile());
   const [roomId, setRoomId] = useState(() => getRoomFromUrl());
@@ -150,22 +169,13 @@ export default function App() {
   const [showInteriors, setShowInteriors] = useState(false);
   const [inspectBuildingId, setInspectBuildingId] = useState<string | null>(null);
   const [followVillagerId, setFollowVillagerId] = useState<string | null>(null);
-  const [villagerRoster, setVillagerRoster] = useState<VillagerRosterItem[]>([]);
-  const [childVoids, setChildVoids] = useState<ChildVoidRosterItem[]>([]);
-  const [sanctuaries, setSanctuaries] = useState<HabitatSanctuary[]>([]);
-  const [daemons, setDaemons] = useState<DaemonSnapshot[]>([]);
-  const [atmosphere, setAtmosphere] = useState<AtmosphereSummary>({
-    timeOfDay: 10.25,
-    dayCount: 1,
-    phase: 'Morning',
-    weather: 'clear',
-  });
   const [clockPaused, setClockPaused] = useState(false);
   const [timeJump, setTimeJump] = useState<{ hour: number; nonce: number } | null>(null);
   const [weatherOverride, setWeatherOverride] = useState<WeatherKind | 'auto'>('auto');
   const [citizenRanks, setCitizenRanks] = useState<CitizenRankEntry[]>([]);
   const [inspectedCitizen, setInspectedCitizen] = useState<CitizenFileRecord | null>(null);
-  const [treeGrowth, setTreeGrowth] = useState<TreeGrowthMetrics | null>(null);
+  // Stats from the 3D view live in a small store (src/lib/liveStats.ts) so they don't re-render the whole app
+  const treeGrowth = useLiveStat('treeGrowth');
   const seededRef = useRef(false);
   const seenDisturbanceIdsRef = useRef<Set<string>>(new Set());
   const realmFxQueueRef = useRef<Array<{ x: number; z: number; color: string }>>([]);
@@ -188,21 +198,34 @@ export default function App() {
   // The 3D view only simulates citizens of the city being viewed; report them only for our own city
   const viewingOwnRealmRef = useRef(true);
   viewingOwnRealmRef.current = viewingRealmId === tenantProfile.id;
+  const viewingRealmIdRef = useRef(viewingRealmId);
+  viewingRealmIdRef.current = viewingRealmId;
+
+  // Tell the server which city we're looking at, so it sends that one in full
+  useEffect(() => {
+    if (!joined || !connected) return;
+    sendRealmWs('realm:view', { ownerId: viewingRealmId });
+  }, [joined, connected, viewingRealmId, sendRealmWs]);
 
   // Register this city's initial citizens with the server once they appear
   useEffect(() => {
-    if (!joined || !connected || seededRef.current || villagerRoster.length === 0) return;
-    if (!viewingOwnRealmRef.current) return;
-    seededRef.current = true;
-    sendRealmWs('realm:citizen_events', {
-      seed: villagerRoster.map((v) => ({
-        id: v.id,
-        name: v.name,
-        role: v.role,
-        unitCode: v.unitCode || 'A1',
-      })),
-    });
-  }, [joined, connected, villagerRoster, sendRealmWs]);
+    if (!joined || !connected) return;
+    const trySeed = () => {
+      const villagerRoster = getLiveStat('villagerRoster');
+      if (seededRef.current || villagerRoster.length === 0 || !viewingOwnRealmRef.current) return;
+      seededRef.current = true;
+      sendRealmWs('realm:citizen_events', {
+        seed: villagerRoster.map((v) => ({
+          id: v.id,
+          name: v.name,
+          role: v.role,
+          unitCode: v.unitCode || 'A1',
+        })),
+      });
+    };
+    trySeed();
+    return subscribeLiveStat('villagerRoster', trySeed);
+  }, [joined, connected, sendRealmWs]);
 
   // Citizen conversations arrive about every 1.2 s; the server accepts one batch per second
   const pendingCommEventsRef = useRef<CitizenCommEvent[]>([]);
@@ -308,9 +331,12 @@ export default function App() {
           }
           return;
         }
-        if (msgType === 'realm:all_updated') {
-          const list = pl.realms as PlayerRealm[];
-          if (Array.isArray(list) && list.length > 0) setRealms(list);
+        if (msgType === 'realm:tick') {
+          const own = pl.own as PlayerRealm | null;
+          const viewed = pl.viewed as PlayerRealm | null;
+          const summaries = Array.isArray(pl.summaries) ? (pl.summaries as PlayerRealm[]) : [];
+          const order = Array.isArray(pl.order) ? (pl.order as string[]) : null;
+          setRealms((prev) => mergeRealmTick(prev, own, viewed, summaries, order, viewingRealmIdRef.current, tenantProfile.id));
           if (pl.continent) setContinent(pl.continent as ContinentalState);
           return;
         }
@@ -444,7 +470,7 @@ export default function App() {
 
   const handleFocusMyUnit = () => {
     setAutoOrbit(false);
-    const myTenant = villagerRoster.find((v) => v.isPlayerTenant);
+    const myTenant = getLiveStat('villagerRoster').find((v) => v.isPlayerTenant);
     if (myTenant) {
       setInspectBuildingId(null);
       setFollowVillagerId(myTenant.id);
@@ -527,8 +553,11 @@ export default function App() {
     );
   }
 
-  const activeRealm = realms.find((r) => r.ownerId === viewingRealmId) ?? realms[0];
-  const ownRealm = realms.find((r) => r.ownerId === tenantProfile.id) ?? activeRealm;
+  // Another city arrives as a short summary first; show our own until its full copy is here
+  const ownRealmFull = realms.find((r) => r.ownerId === tenantProfile.id && !r.isSummary);
+  const viewedRealm = realms.find((r) => r.ownerId === viewingRealmId && !r.isSummary);
+  const activeRealm = viewedRealm ?? ownRealmFull ?? realms.find((r) => !r.isSummary) ?? realms[0];
+  const ownRealm = ownRealmFull ?? activeRealm;
   const isOwnRealm = activeRealm?.ownerId === tenantProfile.id;
   const livePollution =
     activeRealm?.economy.pollution ??
@@ -660,13 +689,13 @@ export default function App() {
               setSelectedBuildingId(id);
               if (!id) setInspectBuildingId(null);
             }}
-            onVillagerRosterUpdate={setVillagerRoster}
-            onVoidsUpdate={setChildVoids}
-            onSanctuariesUpdate={setSanctuaries}
-            onDaemonsUpdate={setDaemons}
-            onAtmosphereUpdate={setAtmosphere}
+            onVillagerRosterUpdate={liveStatSetters.villagerRoster}
+            onVoidsUpdate={liveStatSetters.childVoids}
+            onSanctuariesUpdate={liveStatSetters.sanctuaries}
+            onDaemonsUpdate={liveStatSetters.daemons}
+            onAtmosphereUpdate={liveStatSetters.atmosphere}
             onCommEvents={handleCommEvents}
-            onTreeGrowthUpdate={setTreeGrowth}
+            onTreeGrowthUpdate={liveStatSetters.treeGrowth}
           />
 
           {/* Slide-off Top Glass Resource / Vibe / Pollution HUD Strip */}
@@ -795,14 +824,7 @@ export default function App() {
                 className="flex items-center gap-1 border-l border-white/15 pl-2 text-[9px] text-white/85 hover:text-white cursor-pointer"
                 title="Open 11 Daemons, Time & Weather"
               >
-                {atmosphere.weather === 'rain' ? (
-                  <CloudRain className="h-2.5 w-2.5 text-sky-300" />
-                ) : atmosphere.phase === 'Night' ? (
-                  <Moon className="h-2.5 w-2.5 text-sky-300" />
-                ) : (
-                  <Sun className="h-2.5 w-2.5 text-amber-300" />
-                )}
-                <span className="font-mono">{formatTimeOfDay(atmosphere.timeOfDay)}</span>
+                <LiveClockChip />
               </button>
 
               <button
@@ -915,20 +937,15 @@ export default function App() {
               sendRealmWs('realm:trade_specialty', { targetOwnerId, amount, mode, wantResource });
               showToast(`Dispatched specialty trade ship (${amount} units)`);
             }}
-            villagerRoster={villagerRoster}
-            childVoids={childVoids}
-            sanctuaries={sanctuaries}
             followVillagerId={followVillagerId}
             onFollowVillager={(id) => {
               setInspectBuildingId(null);
               setFollowVillagerId(id);
               if (id) {
-                const v = villagerRoster.find((x) => x.id === id);
+                const v = getLiveStat('villagerRoster').find((x) => x.id === id);
                 if (v) showToast(`Following ${v.name}${v.unitCode ? ` · Unit ${v.unitCode}` : ''}`);
               }
             }}
-            daemons={daemons}
-            atmosphere={atmosphere}
             clockPaused={clockPaused}
             onToggleClockPaused={() => setClockPaused((p) => !p)}
             onJumpTime={(hour) => setTimeJump({ hour, nonce: Date.now() })}
